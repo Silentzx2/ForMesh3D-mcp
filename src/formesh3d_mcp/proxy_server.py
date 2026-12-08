@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from typing import Any
+from typing import Any, cast
 
 from mcp.server import Server, ServerRequestContext
 from mcp.types import (
@@ -47,7 +47,7 @@ def normalize_remote_result(remote_result: Any) -> CallToolResult:
     raw_payload: Any = remote_result.model_dump(mode="json", by_alias=True, exclude_none=True)
     if not isinstance(raw_payload, dict):
         raise ValueError("Remote MCP returned a malformed tool result")
-    payload: dict[str, Any] = raw_payload
+    payload = cast(dict[str, Any], raw_payload)
     known_keys: set[str] = set()
     fields: dict[str, Any] = CallToolResult.model_fields
     for name, field_info in fields.items():

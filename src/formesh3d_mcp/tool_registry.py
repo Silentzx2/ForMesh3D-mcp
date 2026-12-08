@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from typing import Any
+from typing import Any, cast
 
 from mcp.types import ListToolsResult, Tool
 
@@ -23,7 +23,7 @@ def _wire_payload(model: Any) -> dict[str, Any]:
     raw_payload: Any = model.model_dump(mode="json", by_alias=True, exclude_none=True)
     if not isinstance(raw_payload, dict):
         raise RemoteCatalogError("Remote MCP returned a malformed tool definition")
-    payload: dict[str, Any] = raw_payload
+    payload = cast(dict[str, Any], raw_payload)
     return payload
 
 
