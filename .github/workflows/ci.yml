@@ -1,0 +1,110 @@
+name: CI
+
+on:
+  push:
+    branches: ["**"]
+    paths-ignore:
+      - "uv.lock"
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  lock:
+    name: Resolve and validate uv lock
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: \${{ github.head_ref || github.ref }}
+          fetch-depth: 0
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.12"
+          enable-cache: true
+          cache-dependency-glob: pyproject.toml
+
+      - name: Resolve lock and verify build metadata
+        run: |
+          uv lock
+          uv sync --locked --all-groups --python 3.13
+          uv build --no-sources
+
+      - name: Upload resolved lockfile for matrix jobs
+        uses: actions/upload-artifact@v4
+        with:
+          name: uv-lock
+          path: uv.lock
+          if-no-files-found: error
+          retention-days: 2
+
+      - name: Commit generated or updated lockfile on branch pushes
+        if: github.event_name == 'push'
+        run: |
+          if ! git diff --quiet -- uv.lock || ! git ls-files --error-unmatch uv.lock >/dev/null 2>&1; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add uv.lock
+            if ! git diff --cached --quiet; then
+              git commit -m "build: resolve uv lockfile"
+              git push
+            fi
+          fi
+
+  test:
+    name: Python \${{ matrix.python-version }}
+    needs: lock
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12", "3.13"]
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.12"
+          enable-cache: true
+          cache-dependency-glob: pyproject.toml
+
+      - name: Download resolved lockfile
+        uses: actions/download-artifact@v4
+        with:
+          name: uv-lock
+          path: .
+
+      - name: Install Python \${{ matrix.python-version }}
+        run: uv python install \${{ matrix.python-version }}
+
+      - name: Sync locked environment
+        run: uv sync --locked --all-groups --python \${{ matrix.python-version }}
+
+      - name: Unit and protocol tests
+        run: uv run --locked pytest
+
+      - name: Ruff lint
+        run: uv run --locked ruff check .
+
+      - name: Ruff format
+        run: uv run --locked ruff format --check .
+
+      - name: Pyright
+        run: uv run --locked pyright
+
+      - name: Build wheel and source archive
+        run: uv build --no-sources
+
+      - name: Clean-wheel CLI smoke test
+        shell: bash
+        run: |
+          wheel="$(find dist -maxdepth 1 -name '*.whl' -print -quit)"
+          test -n "$wheel"
+          uv tool run --python \${{ matrix.python-version }} --from "$wheel" formesh3d-mcp --version

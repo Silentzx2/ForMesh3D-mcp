@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "formesh3d": {
+      "type": "stdio",
+      "command": "formesh3d-mcp",
+      "args": [],
+      "env": {
+        "FORMESH_MCP_URL": "\${FORMESH_MCP_URL}",
+        "FORMESH_MCP_TOKEN": "\${FORMESH_MCP_TOKEN}"
+      },
+      "tools": ["*"]
+    }
+  }
+}
