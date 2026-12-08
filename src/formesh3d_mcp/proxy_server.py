@@ -41,14 +41,16 @@ def _safe_error(message: str) -> CallToolResult:
     )
 
 
-def _normalize_result(remote_result: Any) -> CallToolResult:
+def normalize_remote_result(remote_result: Any) -> CallToolResult:
     if not hasattr(remote_result, "model_dump"):
         raise ValueError("Remote MCP returned an untyped tool result")
-    payload = remote_result.model_dump(mode="json", by_alias=True, exclude_none=True)
-    if not isinstance(payload, dict):
+    raw_payload: Any = remote_result.model_dump(mode="json", by_alias=True, exclude_none=True)
+    if not isinstance(raw_payload, dict):
         raise ValueError("Remote MCP returned a malformed tool result")
+    payload: dict[str, Any] = raw_payload
     known_keys: set[str] = set()
-    for name, field_info in CallToolResult.model_fields.items():
+    fields: dict[str, Any] = CallToolResult.model_fields
+    for name, field_info in fields.items():
         known_keys.add(name)
         if field_info.alias:
             known_keys.add(field_info.alias)
@@ -95,8 +97,6 @@ def build_proxy_server(
             return _safe_error(f"ForMesh3D does not currently expose a tool named {params.name!r}.")
 
         arguments = params.arguments or {}
-        if not isinstance(arguments, dict):
-            return _safe_error("Tool arguments must be a JSON object.")
         try:
             argument_size = _json_size(arguments)
         except (TypeError, ValueError):
@@ -109,7 +109,7 @@ def build_proxy_server(
         try:
             async with semaphore:
                 remote_result = await remote.call_tool(params.name, arguments)
-            result = _normalize_result(remote_result)
+            result = normalize_remote_result(remote_result)
             result_payload = result.model_dump(mode="json", by_alias=True, exclude_none=True)
             result_size = _json_size(result_payload)
             if result_size > config.max_result_bytes:

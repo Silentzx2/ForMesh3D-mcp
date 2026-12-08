@@ -7,7 +7,7 @@ from mcp import Client
 from mcp.types import CallToolResult, ListToolsResult, TextContent, Tool
 
 from formesh3d_mcp.config import BridgeConfig
-from formesh3d_mcp.proxy_server import _normalize_result, build_proxy_server
+from formesh3d_mcp.proxy_server import build_proxy_server, normalize_remote_result
 from formesh3d_mcp.tool_registry import RemoteToolRegistry
 
 
@@ -22,10 +22,17 @@ class LegacyCallResult:
         }
 
 
+def first_text(result: CallToolResult) -> str:
+    for block in result.content:
+        if isinstance(block, TextContent):
+            return block.text
+    raise AssertionError("Expected a text content block")
+
+
 def test_legacy_result_gets_current_default_result_type() -> None:
-    result = _normalize_result(LegacyCallResult())
+    result = normalize_remote_result(LegacyCallResult())
     assert result.result_type == "complete"
-    assert result.content[0].text == "legacy response"
+    assert first_text(result) == "legacy response"
     assert result.structured_content == {"ok": True}
 
 
@@ -36,10 +43,10 @@ def test_remote_error_flag_and_structured_data_are_preserved() -> None:
         result_type="complete",
         structured_content={"error_code": "invalid_input"},
     )
-    local = _normalize_result(remote)
+    local = normalize_remote_result(remote)
     assert local.is_error is True
     assert local.structured_content == {"error_code": "invalid_input"}
-    assert local.content[0].text == "backend rejected request"
+    assert first_text(local) == "backend rejected request"
 
 
 @pytest.mark.asyncio
@@ -87,7 +94,7 @@ async def test_proxy_exposes_remote_schema_and_forwards_call_once() -> None:
     assert remote.call_count == 1
     assert remote.arguments == {"text": "mesh ready"}
     assert result.structured_content == {"echo": "mesh ready"}
-    assert result.content[0].text == "mesh ready"
+    assert first_text(result) == "mesh ready"
 
 
 @pytest.mark.asyncio
@@ -114,4 +121,4 @@ async def test_uncertain_failure_is_reported_without_replaying_call() -> None:
 
     assert remote.call_count == 1
     assert result.is_error is True
-    assert "status may be unknown" in result.content[0].text
+    assert "status may be unknown" in first_text(result)

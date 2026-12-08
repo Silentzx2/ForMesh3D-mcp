@@ -20,15 +20,17 @@ _LOCAL_PAGE_SIZE = 100
 def _wire_payload(model: Any) -> dict[str, Any]:
     if not hasattr(model, "model_dump"):
         raise RemoteCatalogError("Remote MCP returned a tool that is not a typed protocol object")
-    payload = model.model_dump(mode="json", by_alias=True, exclude_none=True)
-    if not isinstance(payload, dict):
+    raw_payload: Any = model.model_dump(mode="json", by_alias=True, exclude_none=True)
+    if not isinstance(raw_payload, dict):
         raise RemoteCatalogError("Remote MCP returned a malformed tool definition")
+    payload: dict[str, Any] = raw_payload
     return payload
 
 
-def _known_wire_keys(model_type: type[Any]) -> set[str]:
+def _known_wire_keys(model_type: Any) -> set[str]:
     keys: set[str] = set()
-    for name, field_info in model_type.model_fields.items():
+    fields: dict[str, Any] = model_type.model_fields
+    for name, field_info in fields.items():
         keys.add(name)
         if field_info.alias:
             keys.add(field_info.alias)
@@ -51,7 +53,7 @@ def _normalize_tool(remote_tool: Any) -> Tool:
         raise RemoteCatalogError(
             "Remote MCP returned a tool schema this bridge cannot represent"
         ) from exc
-    if not tool.name.strip() or not isinstance(tool.input_schema, dict):
+    if not tool.name.strip():
         raise RemoteCatalogError("Remote MCP returned an incomplete tool definition")
     if tool.input_schema.get("type") != "object":
         raise RemoteCatalogError(f"Remote tool {tool.name!r} has a non-object input schema")
