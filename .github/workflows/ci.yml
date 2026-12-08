@@ -35,7 +35,7 @@ jobs:
           uv build --no-sources
 
       - name: Upload resolved lockfile for matrix jobs
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: uv-lock
           path: uv.lock
