@@ -27,9 +27,9 @@ logger = logging.getLogger(__name__)
 
 def _json_size(value: Any) -> int:
     return len(
-        json.dumps(
-            value, ensure_ascii=False, allow_nan=False, separators=(",", ":")
-        ).encode("utf-8")
+        json.dumps(value, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode(
+            "utf-8"
+        )
     )
 
 
@@ -89,8 +89,7 @@ def build_proxy_server(
         except Exception as exc:
             logger.warning("Remote tool catalog refresh failed (%s)", type(exc).__name__)
             return _safe_error(
-                "Could not refresh the ForMesh3D tool catalog. "
-                "Check the remote endpoint and token."
+                "Could not refresh the ForMesh3D tool catalog. Check the remote endpoint and token."
             )
         if tool is None:
             return _safe_error(f"ForMesh3D does not currently expose a tool named {params.name!r}.")
