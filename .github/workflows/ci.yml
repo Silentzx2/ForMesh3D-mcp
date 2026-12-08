@@ -75,7 +75,7 @@ jobs:
           cache-dependency-glob: pyproject.toml
 
       - name: Download resolved lockfile
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: uv-lock
           path: .
