@@ -19,7 +19,6 @@ jobs:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: \${{ github.head_ref || github.ref }}
           fetch-depth: 0
 
       - name: Install uv
@@ -57,7 +56,7 @@ jobs:
           fi
 
   test:
-    name: Python \${{ matrix.python-version }}
+    name: Python ${{ matrix.python-version }
     needs: lock
     runs-on: ubuntu-latest
     strategy:
@@ -81,11 +80,11 @@ jobs:
           name: uv-lock
           path: .
 
-      - name: Install Python \${{ matrix.python-version }}
-        run: uv python install \${{ matrix.python-version }}
+      - name: Install Python ${{ matrix.python-version }
+        run: uv python install ${{ matrix.python-version }
 
       - name: Sync locked environment
-        run: uv sync --locked --all-groups --python \${{ matrix.python-version }}
+        run: uv sync --locked --all-groups --python ${{ matrix.python-version }
 
       - name: Unit and protocol tests
         run: uv run --locked pytest
@@ -107,4 +106,4 @@ jobs:
         run: |
           wheel="$(find dist -maxdepth 1 -name '*.whl' -print -quit)"
           test -n "$wheel"
-          uv tool run --python \${{ matrix.python-version }} --from "$wheel" formesh3d-mcp --version
+          uv tool run --python ${{ matrix.python-version } --from "$wheel" formesh3d-mcp --version
