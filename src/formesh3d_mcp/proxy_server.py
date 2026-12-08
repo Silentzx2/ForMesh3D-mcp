@@ -27,7 +27,9 @@ logger = logging.getLogger(__name__)
 
 def _json_size(value: Any) -> int:
     return len(
-        json.dumps(value, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode("utf-8")
+        json.dumps(
+            value, ensure_ascii=False, allow_nan=False, separators=(",", ":")
+        ).encode("utf-8")
     )
 
 
@@ -113,7 +115,8 @@ def build_proxy_server(
             result_size = _json_size(result_payload)
             if result_size > config.max_result_bytes:
                 return _safe_error(
-                    "The remote tool result exceeded the local forwarding limit. The ForMesh3D operation "
+                    "The remote tool result exceeded the local forwarding limit. "
+                    "The ForMesh3D operation "
                     "may already have completed; check its job/workspace status before retrying."
                 )
             return result
