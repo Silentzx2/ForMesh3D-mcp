@@ -4,6 +4,8 @@
 
 [![CI](https://github.com/Silentzx2/ForMesh3D-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/Silentzx2/ForMesh3D-mcp/actions/workflows/ci.yml)
 
+> **Development in progress — not ready for general use.** This package is actively being built and may change without notice. If you'd like to help, open an issue or send a pull request (see [CONTRIBUTING.md](CONTRIBUTING.md)). Do not depend on it in production yet.
+
 A fast local **STDIO MCP bridge** for your ForMesh3D server. It exposes the remote server's live tools to Cursor, Claude Code, VS Code and other MCP clients without copying backend logic, models, scheduler code or GPU workloads onto the user's machine.
 
 ## How it works
