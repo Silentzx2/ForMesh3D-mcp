@@ -28,17 +28,45 @@ This skill documents the ForMesh3D local STDIO bridge for AI agents (OpenCode, C
 FORMESH_MCP_TOKEN=<your-personal-token>
 ```
 
-## Tool Catalog
+## Composite Agent Tools (v1.1.0+)
 
-The bridge exposes these MCP tools (exact list from remote `/mcp`):
+These tools wrap multi-step workflows into single agent calls:
 
-- `list_models` — available models
-- `generate_image` — text-to-image
-- `edit_image` — image-to-image
-- `upscale_image` — super-resolution
-- `remove_background` — background removal
-- `download_asset` — fetch generated file
-- `health_check` — server health
+| Tool | Purpose | Key Parameters |
+|---|---|---|
+| `generate_mesh_tool` | Image-to-3D with optional retopo/texture/rig/refine | `workspace_id`, `image_file_id`, `model_id?`, `retopo?`, `texture?`, `rig?`, `refine?`, `polycount?` |
+| `texture_mesh_tool` | Apply PBR texture to existing mesh | `workspace_id`, `mesh_file_id`, `image_file_id?`, `model_id?`, `material_style?`, `texture_resolution?` |
+| `auto_rig_mesh_tool` | Auto-rigging (skeleton + skinning) | `workspace_id`, `mesh_file_id`, `model_id?`, `faces_target_count?` |
+| `retopologize_mesh_tool` | Quad-dominant retopology | `workspace_id`, `mesh_file_id`, `model_id?`, `quad_ratio?`, `target_polycount?` |
+| `refine_mesh_tool` | Hi-res geometry refinement | `workspace_id`, `mesh_file_id`, `image_file_id`, `model_id?`, `resolution?` |
+| `unwrap_uv_tool` | UV unwrapping | `workspace_id`, `mesh_file_id`, `model_id?`, `distortion_threshold?`, `pack_method?` |
+| `segment_mesh_tool` | Semantic segmentation | `workspace_id`, `mesh_file_id`, `model_id?`, `num_parts?`, `method?` |
+| `generate_motion_tool` | Motion synthesis from text | `workspace_id`, `prompt`, `model_id?`, `duration?`, `checkpoint?` |
+
+## Agent Decision Logic (Auto-Handled)
+
+The agent will:
+
+1. **Check VRAM** → call `list_models` with feature, check `vram_requirement` per model
+2. **Select model** → pick best model that fits available VRAM
+3. **Validate weights** → if `weights_available` is false, warn and stop
+4. **Ask post-processing** → retopo? texture? rig? refine? (one at a time)
+5. **Call composite tool** → handles workflow build → validate → run → poll → download
+6. **Return** → `{file_id, download_url, thumbnail_url, mime_type, metadata, job_id, model_used, warnings}`
+
+## Slash Commands (install via `fm3d --install-skills --agent NAME`)
+
+- `formesh3d-generate` — Generate 3D mesh from image
+- `formesh3d-texture` — Apply PBR texture to mesh
+- `formesh3d-rig` — Auto-rig mesh
+- `formesh3d-retopo` — Retopologize mesh
+- `formesh3d-refine` — Refine mesh geometry
+- `formesh3d-unwrap` — UV unwrap mesh
+- `formesh3d-segment` — Segment mesh parts
+- `formesh3d-motion` — Generate motion from text
+- `formesh3d-status` — Check bridge status
+- `formesh3d-setup` — Non-interactive setup
+- `formesh3d-rotate-token` — Token rotation
 
 ## Agent Setup Flow (Non-Interactive)
 
@@ -49,10 +77,13 @@ curl -fsSL https://raw.githubusercontent.com/Silentzx2/ForMesh3D-mcp/main/instal
 # 2. Configure + register agent (example: opencode)
 fm3d --setup --endpoint https://your-host/mcp --agent opencode
 
-# 3. If token_source is "none", tell human:
+# 3. Install skills & slash commands
+fm3d --install-skills --agent opencode
+
+# 4. If token_source is "none", tell human:
 #    "Add FORMESH_MCP_TOKEN=<token> to ~/.config/formesh3d/.env and restart your MCP client"
 
-# 4. Restart the MCP client, then verify
+# 5. Restart MCP client, then verify
 fm3d --status
 ```
 
@@ -65,3 +96,5 @@ fm3d --status
 | Connection refused | Check endpoint URL, server reachable |
 | `uv not found` | Re-run installer or `curl ... \| bash` |
 | Skills not loading | Run `fm3d --install-skills --agent NAME` |
+| Model weights missing | Install weights via ForMesh3D backend |
+| VRAM insufficient | Agent suggests lighter model |
