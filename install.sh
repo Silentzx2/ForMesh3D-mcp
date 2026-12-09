@@ -209,7 +209,7 @@ case "$mode" in
     printf '%s\n' "Usage: curl ... | bash [mode] [options]"
     printf '%s\n' ""
     printf '%s\n' "Modes:"
-    printf '  %s%-12s%s %s\n' "$C_ACCENT" "install" "$C_RESET" "(default) install and run setup wizard"
+    printf '  %s%-12s%s %s\n' "$C_ACCENT" "install" "$C_RESET" "(default) install ForMesh3D MCP"
     printf '  %s%-12s%s %s\n' "$C_ACCENT" "update"   "$C_RESET" "update an existing install to latest"
     printf '  %s%-12s%s %s\n' "$C_ACCENT" "reinstall" "$C_RESET" "force reinstall from latest source"
     printf '  %s%-12s%s %s\n' "$C_ACCENT" "rm"      "$C_RESET" "uninstall fm3d and formesh3d"
@@ -282,31 +282,25 @@ if [[ "${path_was_configured}" != true ]]; then
   printf '  %s🛣️  Add to PATH:%s %s\n' "$C_YELLOW" "$C_RESET" "$bin_dir"
 fi
 
-if [[ "$mode" != "update" && "$mode" != "reinstall" ]]; then
-  if [[ -r /dev/tty ]]; then
-    "${bin_dir}/fm3d" --setup </dev/tty
-  else
-    warn "Setup needs an interactive terminal."
-    printf '  Run after installation: %sfm3d --setup%s\n' "$C_ACCENT" "$C_RESET"
-  fi
-fi
-
 printf '\n'
 ok "Installation finished"
+
 if [[ "$mode" == "update" || "$mode" == "reinstall" ]]; then
   printf '  %s🔄  Updated.%s Run %sfm3d%s to start the bridge.\n' "$C_YELLOW" "$C_RESET" "$C_ACCENT" "$C_RESET"
 else
   printf '  %s▶️  Next step:%s run %sfm3d --setup%s to connect your ForMesh3D server.\n' "$C_DIM" "$C_RESET" "$C_ACCENT" "$C_RESET"
 fi
 
-# Agent cheat sheet (printed so an AI agent can pick the right flags)
-printf '\n  %s📋  Agent cheat sheet:%s\n' "$C_ACCENT" "$C_RESET"
-printf '  %sfm3d --status%s                           # JSON status\n' "$C_WHITE" "$C_RESET"
-printf '  %sfm3d --setup --endpoint URL --agent NAME%s  # Non-interactive setup + register\n' "$C_WHITE" "$C_RESET"
-printf '  %sfm3d --setup --endpoint URL --token TOKEN --agent NAME%s  # Full non-interactive\n' "$C_WHITE" "$C_RESET"
-printf '  %sfm3d --agent NAME%s                       # Register existing config\n' "$C_WHITE" "$C_RESET"
-printf '  %sfm3d --install-skills --agent NAME%s      # Install skills & slash commands\n' "$C_WHITE" "$C_RESET"
-printf '  %sfm3d --update%s                           # Git fetch + rebuild\n' "$C_WHITE" "$C_RESET"
-printf '  %sfm3d --reinstall%s                        # Force rebuild from source\n' "$C_WHITE" "$C_RESET"
-printf '  %sfm3d --uninstall%s                        # Remove everything\n' "$C_WHITE" "$C_RESET"
-printf '  %sfm3d%s                                    # Start the MCP bridge (STDIO)\n\n' "$C_WHITE" "$C_RESET"
+printf '\n%s📋  Quick reference:%s\n' "$C_ACCENT" "$C_RESET"
+printf '  fm3d --status                      # status\n'
+printf '  fm3d --setup --endpoint URL --agent NAME        # setup + register agent\n'
+printf '  fm3d --setup --endpoint URL --token TOKEN --agent NAME  # full non-interactive\n'
+printf '  fm3d --agent NAME                       # register existing config\n'
+printf '  fm3d --install-skills --agent NAME      # install skills & slash commands\n'
+printf '  fm3d --update                          # git fetch + rebuild\n'
+printf '  fm3d --reinstall                       # force rebuild\n'
+printf '  fm3d --uninstall                       # remove everything\n'
+printf '  fm3d                                   # start MCP bridge (STDIO)\n\n'
+
+printf 'Setup: fm3d --setup --endpoint http://127.0.0.1:7842/mcp --agent opencode\n'
+printf '       fm3d --setup --endpoint http://127.0.0.1:7842/mcp --token <TOKEN> --agent claude\n'
