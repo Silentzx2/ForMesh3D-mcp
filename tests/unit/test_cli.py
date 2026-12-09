@@ -58,6 +58,16 @@ def test_management_flags_parse() -> None:
     assert parser.parse_args(["--status"]).status is True
 
 
+def test_removed_skill_installer_flag_is_not_advertised_or_accepted() -> None:
+    parser = main._build_parser()
+    assert "--install-skills" not in parser.format_help()
+
+    with pytest.raises(SystemExit) as exc:
+        parser.parse_args(["--install-skills", "--agent", "opencode"])
+
+    assert exc.value.code == 2
+
+
 def test_legacy_subcommands_are_not_accepted() -> None:
     with pytest.raises(SystemExit) as exc:
         main.main(["setup"])

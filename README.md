@@ -34,16 +34,9 @@ The one-line installer is intended for the public release:
 curl -fsSL https://raw.githubusercontent.com/Silentzx2/ForMesh3D-mcp/main/install.sh | bash
 ```
 
-**Repository visibility:** the GitHub repository is currently private. This unauthenticated command will work after the repository is made public. No GitHub token or login prompt is built into the installer. Until then, install from an authenticated local checkout:
+**Repository visibility:** this GitHub repository is public. The unauthenticated installer above can clone it without a GitHub login; no GitHub token is required. Installation and first-time connection setup are separate steps: after installation, run `fm3d --setup` or use the documented non-interactive `--setup` arguments.
 
-```bash
-git clone https://github.com/Silentzx2/ForMesh3D-mcp.git
-cd ForMesh3D-mcp
-uv tool install --python 3.11 --with 'Nuitka>=4.4,<5' .
-fm3d --setup
-```
-
-The installer installs `uv`, then installs the bridge and Nuitka, and finally starts the setup wizard. It does not install CUDA, PyTorch, model weights, or any ForMesh3D backend components. Re-run it to update:
+The installer installs `uv`, then installs the bridge and Nuitka, and prints the next-step command. It does not automatically start the setup wizard. Run `fm3d --setup` after installation to configure the remote endpoint and token. It does not install CUDA, PyTorch, model weights, or any ForMesh3D backend components. Re-run it to update:
 
 ```bash
 bash install.sh            # install (or update) and run setup
@@ -54,7 +47,7 @@ bash install.sh rm         # remove everything, including settings and token
 
 ## Setup and CLI
 
-The public CLI has management options: `--help`, `--version`, `--setup`, `--endpoint URL`, `--token [TOKEN]`, `--agent NAME`, `--status`, `--update`, `--reinstall`, `--uninstall`, `--install-skills`.
+The public CLI has management options: `--help`, `--version`, `--setup`, `--endpoint URL`, `--token [TOKEN]`, `--agent NAME`, `--status`, `--update`, `--reinstall`, and `--uninstall`.
 
 | Command | Purpose |
 |---|---|
@@ -66,7 +59,6 @@ The public CLI has management options: `--help`, `--version`, `--setup`, `--endp
 | `fm3d --endpoint URL --token TOKEN` | Update endpoint + token |
 | `fm3d --status` | JSON status (configured, endpoint, token_source, version) |
 | `fm3d --agent NAME` | Register bridge in MCP client config |
-| `fm3d --install-skills --agent NAME` | Install skills & slash commands |
 | `fm3d --update` | Fetch the latest source from git and rebuild |
 | `fm3d --reinstall` | Rebuild from the current source tree |
 | `fm3d --uninstall` | Remove fm3d, saved settings, source checkout and token |
@@ -124,15 +116,6 @@ All writers merge into existing JSON, keep a `.bak`, and write with owner-only p
 echo "FORMESH_MCP_TOKEN=<your-personal-token>" >> ~/.config/formesh3d/.env
 chmod 600 ~/.config/formesh3d/.env
 ```
-
-### Skills & Slash Commands
-
-Run `fm3d --install-skills --agent NAME` to copy skills and slash commands into the agent's global directories. The repository includes:
-
-- `skills/formesh3d/SKILL.md` — agent-facing usage guide
-- `skills/formesh3d/commands/status.md` — `formesh3d-status` slash command
-- `skills/formesh3d/commands/setup.md` — `formesh3d-setup` slash command
-- `skills/formesh3d/commands/rotate-token.md` — `formesh3d-rotate-token` slash command
 
 ### Credential storage
 
@@ -218,7 +201,7 @@ See [architecture](docs/architecture.md), [configuration and security](docs/conf
 
 ## Distribution status
 
-No PyPI release is published yet. Before publishing, verify distribution-name ownership, create a protected release tag, and configure PyPI Trusted Publishing. Keep this GitHub repository private until the stable public release is ready.
+No PyPI release is published yet. The GitHub source repository is public; before publishing to PyPI, verify distribution-name ownership, create a protected release tag, and configure PyPI Trusted Publishing.
 
 ## License
 

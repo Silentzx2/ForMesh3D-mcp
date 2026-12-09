@@ -7,7 +7,7 @@ This document outlines the system prompt for AI agents using ForMesh3D MCP tools
 
 ## System Prompt Summary (Reference)
 
-### 28 MCP Tools (8 core operations + 20 support operations)
+### 29 MCP Tools (8 core operations + 21 support operations)
 
 | Simple Name | Actual Tool | Purpose |
 |---|---|---|
@@ -20,9 +20,9 @@ This document outlines the system prompt for AI agents using ForMesh3D MCP tools
 | **segment** | `segment_mesh_tool` | Semantic segmentation |
 | **motion** | `generate_motion_tool` | Text → motion (ARDY) |
 
-**Support tools (20):**
+**Support tools (21):**
 - Service/workspace: `backend_health`, `get_workspace`, `create_workspace`
-- Discovery: `list_features`, `list_models`, `get_model_parameters`
+- Discovery: `list_features`, `list_models`, `get_model_parameters`, `get_resource_status`
 - Jobs/operations: `get_job_status`, `get_operation_status`
 - Workflows: `workflow_catalog`, `list_workflows`, `get_workflow`, `validate_workflow`, `run_workflow`, `list_workflow_runs`, `get_workflow_run`, `cancel_workflow_run`
 - Assets: `upload_image`, `get_asset_metadata`, `get_asset_thumbnail`, `download_asset`
@@ -69,59 +69,28 @@ generate_mesh_tool({
 })
 ```
 
-### Multi-step Pipeline (chained file_ids)
-```python
-# Each composite call completes its internal workflow before returning its output file_id.
-tex = texture_mesh_tool({workspace_id, mesh_file_id, image_file_id})
-rig = auto_rig_mesh_tool({workspace_id, mesh_file_id: tex.file_id})
-retopo = retopologize_mesh_tool({workspace_id, mesh_file_id: rig.file_id})
+### Multi-step Pipeline (asynchronous composite workflows)
 
-# Check each result for success and a non-empty file_id before starting the next step.
-# Never chain a queued/running job or an ID from a different ID namespace.
-```
+Every composite mesh call returns a queued `run_id`, not a completed `file_id`.
+
+1. Submit the relevant composite tool.
+2. Poll `get_workflow_run(run_id)` until the workflow reaches a terminal state.
+3. On success, read `output_asset_id` from the completed attempt.
+4. Call `get_workspace(workspace_id)` and resolve that Asset ID to its canonical `file_id`.
+5. Only then submit a dependent operation with that `file_id`.
+
+A transport-success or queued response is not completion. For custom workflow DAGs, use `validate_workflow`, then `run_workflow`, and track the resulting `run_id` with `get_workflow_run`.
 
 ---
 
 ## Parameter Selection Rules
 
-### For `generate` (image_to_3d)
-| Parameter | Source |
-|---|---|
-| `model_id` | Omit by default; use `list_models` readiness metadata only when explicitly selecting a model |
-| `polycount` | User specified or model's `default_parameters.target_polycount` |
-| `retopo/texture/rig/refine` | User flags (default: false) |
-| `texture_params` | `{material_style, texture_resolution}` if texture=true |
-| `refine_params` | `{resolution, num_inference_steps, remove_background}` if refine=true |
+The live remote `tools/list` schema is authoritative. Do not copy parameter names or assumed defaults between model families.
 
-### For `texture` (image_mesh_painting)
-| Parameter | Source |
-|---|---|
-| `model_id` | Omit by default; use live readiness metadata only when explicitly selecting a model |
-| `material_style` | User or "realistic" |
-| `texture_resolution` | User or 2048 |
-
-### For `rig` (auto_rig)
-| Parameter | Source |
-|---|---|
-| `model_id` | Omit by default; use live readiness metadata only when explicitly selecting a model |
-| `faces_target_count` | User or default |
-
-### For `retopo` (mesh_retopology)
-| Parameter | Source |
-|---|---|
-| `model_id` | Omit by default; select only from live ready models when explicitly needed |
-| `quad_ratio` | User or 0.95 |
-| `target_polycount` | User or model default |
-
-### For `motion`
-| Parameter | Default/Source |
-|---|---|
-| `checkpoint` | Omit by default; use backend default, never hardcode a checkpoint |
-| `duration` | User value or backend default; follow live tool schema |
-| `seed` | Random or user |
-| `target_skeleton` | "core" or "g1" |
-| `post_process` | true |
-| `cfg_weight` | Omit unless requested or documented by live model parameters |
+- `generate_mesh_tool` accepts `workspace_id`, `image_file_id`, optional `model_id`, the `retopo/texture/rig/refine` flags, a shared `parameters` dictionary, and optional per-stage `*_model_id` and `*_parameters` dictionaries for enabled stages.
+- `texture_mesh_tool`, `auto_rig_mesh_tool`, `retopologize_mesh_tool`, `refine_mesh_tool`, `unwrap_uv_tool`, and `segment_mesh_tool` accept their required workspace/file IDs, optional `model_id`, and optional model-specific `parameters` dictionary.
+- `generate_motion_tool` accepts `workspace_id`, `prompt`, optional `model_id`, `parameters`, `seed`, `target_skeleton`, `target_bones`, and `input_asset_id`. `model_id` is supported; there is no top-level `checkpoint` or `available_vram_mb` argument.
+- Use `get_model_parameters(model_id)` and backend YAML as the source of parameter keys, ranges, and defaults. Omit unspecified values so backend defaults remain authoritative.
 
 ---
 
@@ -143,11 +112,11 @@ retopo = retopologize_mesh_tool({workspace_id, mesh_file_id: rig.file_id})
 - [x] Fix `unwrap_uv_tool` feature name: `uv_unwrap` → `uv_unwrapping`
 - [x] Fix `generate_motion_tool` endpoint: `/motion` → `/api/v1/motion`
 - [x] Add `BackendError` import to `composite.py`
-- [x] Implement full `generate_motion` parameters (duration, checkpoint, seed, target_skeleton, post_process, cfg_weight, num_denoising_steps, target_bones, input_asset_id)
+- [x] Implement the current `generate_motion_tool` contract: optional `model_id`, model-specific `parameters`, `seed`, `target_skeleton`, `target_bones`, and `input_asset_id`; return scheduler `job_id` plus optional `operation_id`
 - [x] Fix `create_workspace` race condition (storage tree before DB row)
 - [x] Add `stateless_http=True` for multi-worker safety
 - [x] Close partially initialized HTTP/MCP contexts on startup cancellation/failure and reset lifecycle state
-- [x] Keep MCP bridge compatibility fixture aligned with all 28 canonical backend tool names
+- [x] Keep MCP bridge compatibility fixture aligned with all 29 canonical backend tool names and current composite/motion argument schemas
 - [x] Update `CAPABILITY_MATRIX.md` and docs
 - [x] Remove unused `skills/` directory
 - [x] Update `install.sh` (no auto-setup wizard)

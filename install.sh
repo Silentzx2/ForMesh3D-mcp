@@ -148,12 +148,6 @@ fetch_source() {
   here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
   if [[ -f "$here/pyproject.toml" && -f "$here/src/entry.py" ]]; then
     step "Using local source" 1 3
-    # Copy skills to persistent data dir for --install-skills
-    local data_dir="${HOME}/.local/share/formesh3d"
-    mkdir -p "$data_dir"
-    if [[ -d "$here/skills" ]]; then
-      cp -r "$here/skills" "$data_dir/" 2>/dev/null || true
-    fi
     printf '%s' "$here"
     return 0
   fi
@@ -175,12 +169,6 @@ fetch_source() {
   [[ -f "$SRC_DIR/pyproject.toml" && -f "$SRC_DIR/src/entry.py" ]] \
     || fail "The selected ref does not contain a valid ForMesh3D MCP source tree."
 
-  # Copy skills to persistent data dir for --install-skills
-  local data_dir="${HOME}/.local/share/formesh3d"
-  mkdir -p "$data_dir"
-  if [[ -d "$SRC_DIR/skills" ]]; then
-    cp -r "$SRC_DIR/skills" "$data_dir/" 2>/dev/null || true
-  fi
 
   printf '%s' "$SRC_DIR"
 }
@@ -296,7 +284,7 @@ printf '  fm3d --status                      # status\n'
 printf '  fm3d --setup --endpoint URL --agent NAME        # setup + register agent\n'
 printf '  fm3d --setup --endpoint URL --token TOKEN --agent NAME  # full non-interactive\n'
 printf '  fm3d --agent NAME                       # register existing config\n'
-printf '  fm3d --install-skills --agent NAME      # install skills & slash commands\n'
+
 printf '  fm3d --update                          # git fetch + rebuild\n'
 printf '  fm3d --reinstall                       # force rebuild\n'
 printf '  fm3d --uninstall                       # remove everything\n'

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from typing import Any
 
 import pytest
@@ -170,9 +171,19 @@ def test_agent_guidance_covers_tool_selection_pipeline_and_error_contracts() -> 
         "Never blindly replay",
         "If weights are unavailable",
         "A successful transport response does not mean async work has completed",
+        "return immediately after workflow submission with a canonical run_id",
+        "Poll get_workflow_run(run_id)",
+        "output_asset_id through get_workspace",
+        "generate_motion_tool returns a scheduler job_id",
+        "get_job_status(job_id)",
+        "get_operation_status(operation_id)",
     )
     for rule in required_guidance:
         assert rule in prompt, f"Missing agent guidance rule: {rule}"
+
+    assert "Composite mesh calls wait for their workflow" not in prompt
+    assert '"job_id" field containing their internal' not in prompt
+    assert "omit its model_id" not in prompt
 
 
 @pytest.mark.asyncio
@@ -267,3 +278,61 @@ async def test_two_agent_bridges_keep_workspaces_isolated_during_concurrent_runs
         "run_alpha",
         "run_beta",
     }
+
+
+def test_live_tool_purpose_map_and_scenario_playbooks_are_catalog_scoped() -> None:
+    names = [
+        "backend_health",
+        "list_features",
+        "list_models",
+        "get_model_parameters",
+        "get_resource_status",
+        "get_workspace",
+        "create_workspace",
+        "upload_image",
+        "get_asset_metadata",
+        "get_asset_thumbnail",
+        "download_asset",
+        "get_job_status",
+        "get_operation_status",
+        "workflow_catalog",
+        "list_workflows",
+        "get_workflow",
+        "validate_workflow",
+        "run_workflow",
+        "list_workflow_runs",
+        "get_workflow_run",
+        "cancel_workflow_run",
+        "generate_mesh_tool",
+        "texture_mesh_tool",
+        "auto_rig_mesh_tool",
+        "retopologize_mesh_tool",
+        "refine_mesh_tool",
+        "unwrap_uv_tool",
+        "segment_mesh_tool",
+        "generate_motion_tool",
+    ]
+    prompt = build_system_prompt(names)
+
+    assert "LIVE TOOL PURPOSE MAP" in prompt
+    for name in names:
+        assert f"- {name}:" in prompt, f"Missing purpose guidance for {name}"
+    assert "SCENARIO: IMAGE -> 3D MESH" in prompt
+    assert "SCENARIO: TEXT -> MOTION" in prompt
+    assert "SCENARIO: CUSTOM WORKFLOW GRAPH" in prompt
+    assert "output_asset_id" in prompt
+    assert "Asset ID" in prompt
+    assert "ask for a valid ID if none" in prompt
+    assert "do not fabricate one" in prompt
+    assert "omit workspace_id; upload_image makes a new" in prompt
+    assert prompt.endswith(json.dumps(tuple(sorted(names)), separators=(",", ":")) + "\n")
+
+
+def test_tool_purpose_map_and_scenarios_exclude_unavailable_tools() -> None:
+    prompt = build_system_prompt(["upload_image", "generate_mesh_tool"])
+
+    assert "- upload_image:" in prompt
+    assert "- generate_mesh_tool:" in prompt
+    assert "- get_workflow_run:" not in prompt
+    assert "SCENARIO: IMAGE -> 3D MESH" not in prompt
+    assert "SCENARIO PLAYBOOKS\nNo complete playbook" in prompt

@@ -1,4 +1,4 @@
-"""End-to-end compatibility tests mirroring all 28 ForMesh3D remote MCP tools."""
+"""Bridge compatibility tests against the 29-tool ForMesh3D/dev contract snapshot."""
 
 from __future__ import annotations
 
@@ -14,7 +14,8 @@ from config import BridgeConfig
 from proxy_server import build_proxy_server
 from tools import RemoteToolRegistry
 
-# Exact tool catalog exposed by ForMesh3D-dev/mcp/formesh-mcp/src/server.py + tools/*.py
+# Schema snapshot from ForMesh3D/dev at 09b6072d43e2337455bb679469d5d2023ec76f9d.
+# The bridge itself still discovers and forwards the live remote tools/list catalog.
 FORMESH3D_TOOLS: tuple[Tool, ...] = (
     Tool(
         name="backend_health",
@@ -41,6 +42,11 @@ FORMESH3D_TOOLS: tuple[Tool, ...] = (
     Tool(
         name="list_features",
         description="List backend-supported feature groups and their model IDs.",
+        input_schema={"type": "object", "properties": {}},
+    ),
+    Tool(
+        name="get_resource_status",
+        description="Read remote scheduler GPU capacity; this snapshot does not reserve resources.",
         input_schema={"type": "object", "properties": {}},
     ),
     Tool(
@@ -212,94 +218,91 @@ FORMESH3D_TOOLS: tuple[Tool, ...] = (
     ),
     Tool(
         name="generate_mesh_tool",
-        description="Generate mesh with optional retopo/texture/rig/refine.",
-        input_schema={"type":"object","properties":{
-            "workspace_id":{"type":"string"},"image_file_id":{"type":"string"},
-            "model_id":{"type":["string","null"]},"available_vram_mb":{"type":["integer","null"]},
-            "retopo":{"type":"boolean"},"texture":{"type":"boolean"},"rig":{"type":"boolean"},
-            "refine":{"type":"boolean"},"polycount":{"type":["integer","null"]},
-            "texture_params":{"type":["object","null"]},"refine_params":{"type":["object","null"]}},
-            "required":["workspace_id","image_file_id"]},
+        description="Validate and enqueue image-to-3D plus requested optional stages; returns run_id.",
+        input_schema={"type": "object", "properties": {
+            "workspace_id": {"type": "string"}, "image_file_id": {"type": "string"},
+            "model_id": {"type": ["string", "null"]},
+            "retopo": {"type": "boolean"}, "texture": {"type": "boolean"},
+            "rig": {"type": "boolean"}, "refine": {"type": "boolean"},
+            "parameters": {"type": ["object", "null"]},
+            "retopo_model_id": {"type": ["string", "null"]},
+            "texture_model_id": {"type": ["string", "null"]},
+            "rig_model_id": {"type": ["string", "null"]},
+            "refine_model_id": {"type": ["string", "null"]},
+            "retopo_parameters": {"type": ["object", "null"]},
+            "texture_parameters": {"type": ["object", "null"]},
+            "rig_parameters": {"type": ["object", "null"]},
+            "refine_parameters": {"type": ["object", "null"]}},
+            "required": ["workspace_id", "image_file_id"]},
     ),
     Tool(
         name="texture_mesh_tool",
-        description="Apply PBR texture to an existing mesh.",
-        input_schema={"type":"object","properties":{
-            "workspace_id":{"type":"string"},"mesh_file_id":{"type":"string"},
-            "image_file_id":{"type":["string","null"]},"model_id":{"type":["string","null"]},
-            "available_vram_mb":{"type":["integer","null"]},
-            "material_style":{"type":"string","default":"realistic"},
-            "texture_resolution":{"type":"integer","default":2048}},
-            "required":["workspace_id","mesh_file_id"]},
+        description="Validate and enqueue PBR texture painting; returns run_id.",
+        input_schema={"type": "object", "properties": {
+            "workspace_id": {"type": "string"}, "mesh_file_id": {"type": "string"},
+            "image_file_id": {"type": ["string", "null"]},
+            "model_id": {"type": ["string", "null"]},
+            "parameters": {"type": ["object", "null"]}},
+            "required": ["workspace_id", "mesh_file_id"]},
     ),
     Tool(
         name="auto_rig_mesh_tool",
-        description="Auto-rig mesh.",
-        input_schema={"type":"object","properties":{
-            "workspace_id":{"type":"string"},"mesh_file_id":{"type":"string"},
-            "model_id":{"type":["string","null"]},"available_vram_mb":{"type":["integer","null"]},
-            "faces_target_count":{"type":["integer","null"]},"top_k":{"type":["integer","null"]},
-            "top_p":{"type":["number","null"]},"temperature":{"type":["number","null"]},
-            "repetition_penalty":{"type":["number","null"]},"num_beams":{"type":["integer","null"]},
-            "use_skeleton":{"type":["boolean","null"]},"use_transfer":{"type":["boolean","null"]},
-            "use_postprocess":{"type":["boolean","null"]}},
-            "required":["workspace_id","mesh_file_id"]},
+        description="Validate and enqueue auto-rigging; returns run_id.",
+        input_schema={"type": "object", "properties": {
+            "workspace_id": {"type": "string"}, "mesh_file_id": {"type": "string"},
+            "model_id": {"type": ["string", "null"]},
+            "parameters": {"type": ["object", "null"]}},
+            "required": ["workspace_id", "mesh_file_id"]},
     ),
     Tool(
         name="retopologize_mesh_tool",
-        description="Retopologize mesh.",
-        input_schema={"type":"object","properties":{
-            "workspace_id":{"type":"string"},"mesh_file_id":{"type":"string"},
-            "model_id":{"type":["string","null"]},"available_vram_mb":{"type":["integer","null"]},
-            "quad_ratio":{"type":"number","default":0.95},
-            "target_polycount":{"type":["integer","null"]}},
-            "required":["workspace_id","mesh_file_id"]},
+        description="Validate and enqueue retopology; returns run_id.",
+        input_schema={"type": "object", "properties": {
+            "workspace_id": {"type": "string"}, "mesh_file_id": {"type": "string"},
+            "model_id": {"type": ["string", "null"]},
+            "parameters": {"type": ["object", "null"]}},
+            "required": ["workspace_id", "mesh_file_id"]},
     ),
     Tool(
         name="refine_mesh_tool",
-        description="Refine mesh geometry with an image.",
-        input_schema={"type":"object","properties":{
-            "workspace_id":{"type":"string"},"mesh_file_id":{"type":"string"},
-            "image_file_id":{"type":"string"},"model_id":{"type":["string","null"]},
-            "available_vram_mb":{"type":["integer","null"]},
-            "resolution":{"type":"integer","default":1024},
-            "num_inference_steps":{"type":"integer","default":25},
-            "remove_background":{"type":"boolean","default":False}},
-            "required":["workspace_id","mesh_file_id","image_file_id"]},
+        description="Validate and enqueue image-conditioned refinement; returns run_id.",
+        input_schema={"type": "object", "properties": {
+            "workspace_id": {"type": "string"}, "mesh_file_id": {"type": "string"},
+            "image_file_id": {"type": "string"},
+            "model_id": {"type": ["string", "null"]},
+            "parameters": {"type": ["object", "null"]}},
+            "required": ["workspace_id", "mesh_file_id", "image_file_id"]},
     ),
     Tool(
         name="unwrap_uv_tool",
-        description="Unwrap and pack mesh UVs.",
-        input_schema={"type":"object","properties":{
-            "workspace_id":{"type":"string"},"mesh_file_id":{"type":"string"},
-            "model_id":{"type":["string","null"]},"available_vram_mb":{"type":["integer","null"]},
-            "distortion_threshold":{"type":"number","default":1.25},
-            "pack_method":{"type":"string","default":"blender"}},
-            "required":["workspace_id","mesh_file_id"]},
+        description="Validate and enqueue UV unwrapping; returns run_id.",
+        input_schema={"type": "object", "properties": {
+            "workspace_id": {"type": "string"}, "mesh_file_id": {"type": "string"},
+            "model_id": {"type": ["string", "null"]},
+            "parameters": {"type": ["object", "null"]}},
+            "required": ["workspace_id", "mesh_file_id"]},
     ),
     Tool(
         name="segment_mesh_tool",
-        description="Segment a mesh into semantic parts.",
-        input_schema={"type":"object","properties":{
-            "workspace_id":{"type":"string"},"mesh_file_id":{"type":"string"},
-            "model_id":{"type":["string","null"]},"available_vram_mb":{"type":["integer","null"]},
-            "num_parts":{"type":"integer","default":8},
-            "method":{"type":"string","default":"semantic"}},
-            "required":["workspace_id","mesh_file_id"]},
+        description="Validate and enqueue semantic segmentation; returns run_id.",
+        input_schema={"type": "object", "properties": {
+            "workspace_id": {"type": "string"}, "mesh_file_id": {"type": "string"},
+            "model_id": {"type": ["string", "null"]},
+            "parameters": {"type": ["object", "null"]}},
+            "required": ["workspace_id", "mesh_file_id"]},
     ),
     Tool(
         name="generate_motion_tool",
-        description="Generate motion from a text prompt.",
-        input_schema={"type":"object","properties":{
-            "workspace_id":{"type":"string"},"prompt":{"type":"string"},
-            "model_id":{"type":["string","null"]},"available_vram_mb":{"type":["integer","null"]},
-            "duration":{"type":["number","null"]},"checkpoint":{"type":["string","null"]},
-            "seed":{"type":["integer","null"]},"target_skeleton":{"type":"string","default":"core"},
-            "post_process":{"type":"boolean","default":True},"cfg_weight":{"type":["number","null"]},
-            "num_denoising_steps":{"type":["integer","null"]},
-            "target_bones":{"type":["array","null"],"items":{"type":"string"}},
-            "input_asset_id":{"type":["string","null"]}},
-            "required":["workspace_id","prompt"]},
+        description="Submit text-to-motion generation; returns scheduler job_id and optional operation_id.",
+        input_schema={"type": "object", "properties": {
+            "workspace_id": {"type": "string"}, "prompt": {"type": "string"},
+            "model_id": {"type": ["string", "null"]},
+            "parameters": {"type": ["object", "null"]},
+            "seed": {"type": ["integer", "null"]},
+            "target_skeleton": {"type": ["string", "null"]},
+            "target_bones": {"type": ["array", "null"], "items": {"type": "string"}},
+            "input_asset_id": {"type": ["string", "null"]}},
+            "required": ["workspace_id", "prompt"]},
     ),
 
 )
@@ -335,6 +338,8 @@ class MockForMesh3DRemote:
         self.calls.append((name, arguments))
         if name == "backend_health":
             return FastMCP3Result({"status": "healthy"})
+        if name == "get_resource_status":
+            return FastMCP3Result({"available": True, "gpu_capacity": []})
         if name == "run_workflow":
             return FastMCP3Result(
                 {
@@ -373,7 +378,7 @@ class MockForMesh3DRemote:
 
 
 @pytest.mark.asyncio
-async def test_all_28_formesh3d_tools_are_discovered_and_forwarded() -> None:
+async def test_all_29_formesh3d_tools_are_discovered_and_forwarded() -> None:
     remote = MockForMesh3DRemote()
     cfg = BridgeConfig(remote_url="https://studio.example/mcp", token="t" * 48)
     registry = RemoteToolRegistry(remote, cache_ttl=30)
@@ -382,12 +387,35 @@ async def test_all_28_formesh3d_tools_are_discovered_and_forwarded() -> None:
 
     async with Client(server) as client:
         listing = await client.list_tools()
-        assert len(listing.tools) == 28
+        assert len(listing.tools) == 29
         assert {item.name for item in listing.tools} == {t.name for t in FORMESH3D_TOOLS}
+
+        by_name = {tool.name: tool for tool in listing.tools}
+        generation = by_name["generate_mesh_tool"].input_schema["properties"]
+        assert {
+            "parameters", "retopo_model_id", "texture_model_id", "rig_model_id",
+            "refine_model_id", "retopo_parameters", "texture_parameters",
+            "rig_parameters", "refine_parameters",
+        } <= set(generation)
+        assert not {
+            "available_vram_mb", "polycount", "texture_params", "refine_params",
+        } & set(generation)
+        motion = by_name["generate_motion_tool"].input_schema["properties"]
+        assert {
+            "model_id", "parameters", "seed", "target_skeleton",
+            "target_bones", "input_asset_id",
+        } <= set(motion)
+        assert "checkpoint" not in motion
+        for remote_tool in listing.tools:
+            assert "available_vram_mb" not in remote_tool.input_schema.get("properties", {})
 
         health = await client.call_tool("backend_health", {})
         assert health.is_error is False
         assert health.structured_content == {"status": "healthy"}
+
+        resources = await client.call_tool("get_resource_status", {})
+        assert resources.is_error is False
+        assert resources.structured_content == {"available": True, "gpu_capacity": []}
 
         wf = await client.call_tool(
             "run_workflow",

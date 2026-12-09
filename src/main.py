@@ -312,42 +312,6 @@ def register_agent(name: str, ui: TerminalUI) -> None:
     ui.warning("Restart the MCP client so it picks up the new server")
 
 
-def _skills_source() -> Path | None:
-    for root in (data_dir() / "skills", Path(__file__).resolve().parent.parent / "skills"):
-        if (root / "formesh3d" / "SKILL.md").is_file():
-            return root
-    return None
-
-
-def install_skills(agent: str | None, ui: TerminalUI) -> None:
-    """Copy skills/ and slash commands into the selected client's global directories."""
-    source = _skills_source()
-    if source is None:
-        ui.warning("No skills folder found; keep skills/formesh3d/SKILL.md in the repository")
-        return
-    if agent == "opencode":
-        base = Path(os.getenv("XDG_CONFIG_HOME", Path.home() / ".config")) / "opencode"
-        skill_dir, command_dir = base / "skill" / "formesh3d", base / "command"
-    elif agent == "claude":
-        base = Path.home() / ".claude"
-        skill_dir, command_dir = base / "skills" / "formesh3d", base / "commands"
-    else:
-        skill_dir, command_dir = config_dir() / "skills" / "formesh3d", None
-    shutil.copytree(source / "formesh3d", skill_dir, dirs_exist_ok=True)
-    if command_dir is not None:
-        command_dir.mkdir(parents=True, exist_ok=True)
-        for item in (source / "formesh3d" / "commands").glob("*.md"):
-            shutil.copy2(item, command_dir / item.name)
-    ui.success(f"Skills installed at {skill_dir}")
-
-
-def run_install_skills(ui: TerminalUI, agent: str | None = None) -> int:
-    if agent is None:
-        raise ConfigurationError("--agent is required with --install-skills")
-    install_skills(agent, ui)
-    return 0
-
-
 def run_agent(name: str, ui: TerminalUI) -> int:
     _agent_config(name)
     if not (
@@ -357,7 +321,6 @@ def run_agent(name: str, ui: TerminalUI) -> int:
     ):
         ui.warning("No endpoint configured yet; pass --endpoint or run fm3d --setup")
     register_agent(name, ui)
-    install_skills(name, ui)
     return 0
 
 
@@ -463,8 +426,6 @@ def run_setup(
 
     if agent:
         register_agent(agent, ui)
-        install_skills(agent, ui)
-
     print("\n" + ui.paint("  SETUP COMPLETE", "green"))
     print("  Start the MCP bridge with: fm3d")
     print("  Re-run setup any time with: fm3d --setup")
@@ -907,7 +868,7 @@ def _build_parser() -> argparse.ArgumentParser:
         ),
         epilog=(
             "Options: --setup, --endpoint URL, --token [TOKEN], --agent NAME, --status, "
-            "--update, --reinstall, --uninstall, --install-skills, --version. "
+            "--update, --reinstall, --uninstall, --version. "
             "The default action starts the STDIO bridge."
         ),
     )
@@ -937,11 +898,6 @@ def _build_parser() -> argparse.ArgumentParser:
         "--uninstall",
         action="store_true",
         help="remove fm3d, saved settings, source checkout and token",
-    )
-    actions.add_argument(
-        "--install-skills",
-        action="store_true",
-        help="copy skills and slash commands into agent directories",
     )
     parser.add_argument(
         "--endpoint",
@@ -993,8 +949,6 @@ def main(argv: Sequence[str] | None = None) -> int:
             return run_reinstall(ui)
         if args.uninstall:
             return run_uninstall(ui)
-        if args.install_skills:
-            return run_install_skills(ui, args.agent)
         if args.agent and args.endpoint is None and args.token is None:
             return run_agent(args.agent, ui)
         if args.endpoint is not None:
