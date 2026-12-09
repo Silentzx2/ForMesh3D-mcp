@@ -20,6 +20,7 @@ from mcp.types import (
 from config import BridgeConfig
 from errors import RemoteCatalogError, RemoteConnectionError
 from tools import RemoteToolRegistry, dump_wire_payload, known_wire_keys
+from system_prompt import build_system_prompt
 from version import __version__
 
 logger = logging.getLogger(__name__)
@@ -127,15 +128,7 @@ def build_proxy_server(
     return Server(
         "ForMesh3D MCP Bridge",
         version=__version__,
-        instructions=(
-            "Forward tools from the user's configured ForMesh3D MCP server. "
-            "Tool names, schemas, and business logic are owned by the remote server. "
-            "Use canonical IDs returned by tools (Job IDs and Operation IDs are distinct). "
-            "Generation and workflow runs are asynchronous; reuse the same idempotency_key "
-            "only when intentionally retrying run_workflow. Do not assume a failed connection "
-            "means a mutating remote operation was not accepted; verify its job or workspace "
-            "before retrying."
-        ),
+        instructions=build_system_prompt(registry.tool_names),
         on_list_tools=list_tools,
         on_call_tool=call_tool,
     )

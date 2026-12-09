@@ -7,7 +7,7 @@ This document outlines the system prompt for AI agents using ForMesh3D MCP tools
 
 ## System Prompt Summary (Reference)
 
-### 28 MCP Tools (Simplified Names)
+### 28 MCP Tools (8 core operations + 20 support operations)
 
 | Simple Name | Actual Tool | Purpose |
 |---|---|---|
@@ -20,7 +20,14 @@ This document outlines the system prompt for AI agents using ForMesh3D MCP tools
 | **segment** | `segment_mesh_tool` | Semantic segmentation |
 | **motion** | `generate_motion_tool` | Text → motion (ARDY) |
 
-**Support tools:** `upload_image`, `list_models`, `list_features`, `get_model_parameters`, `create_workspace`, `get_workspace`, `workflow_catalog`, `validate_workflow`, `run_workflow`, `get_workflow_run`, `cancel_workflow_run`, `get_job_status`, `get_operation_status`, `get_asset_metadata`, `get_asset_thumbnail`, `download_asset`, `backend_health`, `create_workspace`
+**Support tools (20):**
+- Service/workspace: `backend_health`, `get_workspace`, `create_workspace`
+- Discovery: `list_features`, `list_models`, `get_model_parameters`
+- Jobs/operations: `get_job_status`, `get_operation_status`
+- Workflows: `workflow_catalog`, `list_workflows`, `get_workflow`, `validate_workflow`, `run_workflow`, `list_workflow_runs`, `get_workflow_run`, `cancel_workflow_run`
+- Assets: `upload_image`, `get_asset_metadata`, `get_asset_thumbnail`, `download_asset`
+
+The bridge advertises canonical names from the live remote `tools/list` catalog at connection time. This list documents the reviewed ForMesh3D `dev` contract; it is not a second tool implementation.
 
 ---
 
@@ -28,9 +35,9 @@ This document outlines the system prompt for AI agents using ForMesh3D MCP tools
 
 1. **NEVER hardcode model names** — always call `list_models(feature="<feature>")` first
 2. **Always check `weights_available`** — if false, warn user and stop
-3. **Always create workspace first** — `create_workspace` before any operation
+3. **Workspace lifecycle** — reuse a supplied/existing workspace; create one only when a mutation needs it and none exists. Read-only discovery/status calls need no workspace.
 4. **Use simple names in conversation, exact names in calls**
-5. **Chain tools via `file_id`** for pipelines
+5. **Chain confirmed outputs only** — use a returned canonical `file_id` only after success; Job, Workflow Run, Operation, Asset and Workspace IDs are distinct.
 
 ---
 
@@ -58,21 +65,19 @@ This document outlines the system prompt for AI agents using ForMesh3D MCP tools
 generate_mesh_tool({
     workspace_id, image_file_id,
     retopo=True, texture=True, rig=True, refine=False,
-    model_id: <selected by VRAM>
+    # Omit model_id by default; backend selects a ready model and owns GPU placement.
 })
 ```
 
 ### Multi-step Pipeline (chained file_ids)
 ```python
-# 1. Texture
+# Each composite call completes its internal workflow before returning its output file_id.
 tex = texture_mesh_tool({workspace_id, mesh_file_id, image_file_id})
-# → returns file_id
-
-# 2. Rig
 rig = auto_rig_mesh_tool({workspace_id, mesh_file_id: tex.file_id})
-
-# 3. Retopo
 retopo = retopologize_mesh_tool({workspace_id, mesh_file_id: rig.file_id})
+
+# Check each result for success and a non-empty file_id before starting the next step.
+# Never chain a queued/running job or an ID from a different ID namespace.
 ```
 
 ---
@@ -82,7 +87,7 @@ retopo = retopologize_mesh_tool({workspace_id, mesh_file_id: rig.file_id})
 ### For `generate` (image_to_3d)
 | Parameter | Source |
 |---|---|
-| `model_id` | `list_models(feature="image_to_3d")` → pick by VRAM + `weights_available` |
+| `model_id` | Omit by default; use `list_models` readiness metadata only when explicitly selecting a model |
 | `polycount` | User specified or model's `default_parameters.target_polycount` |
 | `retopo/texture/rig/refine` | User flags (default: false) |
 | `texture_params` | `{material_style, texture_resolution}` if texture=true |
@@ -91,32 +96,32 @@ retopo = retopologize_mesh_tool({workspace_id, mesh_file_id: rig.file_id})
 ### For `texture` (image_mesh_painting)
 | Parameter | Source |
 |---|---|
-| `model_id` | `list_models(feature="image_mesh_painting")` by VRAM |
+| `model_id` | Omit by default; use live readiness metadata only when explicitly selecting a model |
 | `material_style` | User or "realistic" |
 | `texture_resolution` | User or 2048 |
 
 ### For `rig` (auto_rig)
 | Parameter | Source |
 |---|---|
-| `model_id` | `list_models(feature="auto_rig")` by VRAM |
+| `model_id` | Omit by default; use live readiness metadata only when explicitly selecting a model |
 | `faces_target_count` | User or default |
 
 ### For `retopo` (mesh_retopology)
 | Parameter | Source |
 |---|---|
-| `model_id` | `list_models(feature="mesh_retopology")` (only triflow) |
+| `model_id` | Omit by default; select only from live ready models when explicitly needed |
 | `quad_ratio` | User or 0.95 |
 | `target_polycount` | User or model default |
 
 ### For `motion`
 | Parameter | Default/Source |
 |---|---|
-| `checkpoint` | "ARDY-Core-RP-20FPS-Horizon40" |
-| `duration` | User or 4s |
+| `checkpoint` | Omit by default; use backend default, never hardcode a checkpoint |
+| `duration` | User value or backend default; follow live tool schema |
 | `seed` | Random or user |
 | `target_skeleton` | "core" or "g1" |
 | `post_process` | true |
-| `cfg_weight` | 2.0 |
+| `cfg_weight` | Omit unless requested or documented by live model parameters |
 
 ---
 
@@ -124,8 +129,8 @@ retopo = retopologize_mesh_tool({workspace_id, mesh_file_id: rig.file_id})
 
 | Situation | Action |
 |---|---|
-| `weights_available: false` | **Stop**, warn: "Model weights not installed. Download via backend." |
-| VRAM insufficient | Suggest lighter model or warn |
+| `weights_available: false` | **Stop** the path and report the backend readiness reason; do not force model execution. |
+| Resource/readiness rejection | Report backend diagnostics; do not guess client-side VRAM thresholds or override scheduler placement. |
 | `unwrap_uv_tool` fails | Check feature name is `uv_unwrapping` not `uv_unwrap` |
 | `generate_motion` 404 | Use `/api/v1/motion` not `/motion` |
 | `download_asset` >10MB | Returns `download_url` instead of Base64 |
@@ -141,56 +146,36 @@ retopo = retopologize_mesh_tool({workspace_id, mesh_file_id: rig.file_id})
 - [x] Implement full `generate_motion` parameters (duration, checkpoint, seed, target_skeleton, post_process, cfg_weight, num_denoising_steps, target_bones, input_asset_id)
 - [x] Fix `create_workspace` race condition (storage tree before DB row)
 - [x] Add `stateless_http=True` for multi-worker safety
+- [x] Close partially initialized HTTP/MCP contexts on startup cancellation/failure and reset lifecycle state
+- [x] Keep MCP bridge compatibility fixture aligned with all 28 canonical backend tool names
 - [x] Update `CAPABILITY_MATRIX.md` and docs
 - [x] Remove unused `skills/` directory
 - [x] Update `install.sh` (no auto-setup wizard)
-- [x] All 52 tests passing
+- [x] 52 tests passed during the previous implementation (historical result; current CI is authoritative)
 
 ### 📋 Pending Implementation Tasks
 
 #### High Priority
-- [ ] **Agent System Prompt Integration** — Create the system prompt file for agents to consume
-  - [ ] Write `AGENT_SYSTEM_PROMPT.md` with rules, tool mappings, decision logic
-  - [ ] Include tool mapping table, decision logic, pipeline patterns, error handling
-  - [ ] Place in repo where agents can read it (e.g., `docs/AGENT_SYSTEM_PROMPT.md`)
+- [x] **Agent System Prompt Integration** — `src/system_prompt.py` builds operating guidance and injects it through MCP `initialize.instructions` after the remote catalog is loaded.
+  - [x] Include tool selection, readiness, ID semantics, pipelines, workflows, safe multi-tool orchestration and error handling.
+  - [x] Insert current canonical tool names dynamically; full schemas remain owned by live `tools/list`.
 
-- [ ] **Tool Name Simplification** — Make tool names simpler in agent-facing docs
-  - [ ] Map: `generate_mesh_tool` → `generate`, `retopologize_mesh_tool` → `retopo`, etc.
-  - [ ] Update agent-facing documentation to use simple names
-  - [ ] Keep actual tool calls exact, only simplify in conversation
+- [x] **Tool Name Guidance** — Conversational aliases are for user-facing explanations only; MCP calls always use exact canonical live names.
 
-- [ ] **Remove Hardcoded Model Names from Docs**
-  - [ ] Replace hardcoded model IDs with "use `list_models(feature='...')`"
-  - [ ] Update all skill/command docs to reference dynamic model selection
-  - [ ] Add VRAM-based selection logic examples
+- [x] **Remove Hardcoded Model/VRAM Assumptions** — Use current backend readiness metadata when selection is required; do not hardcode IDs or client-side VRAM thresholds. Backend scheduler owns placement.
 
 #### Medium Priority
-- [ ] **Pipeline Examples** — Add concrete pipeline examples to docs
-  - [ ] "Generate car with texture + rig"
-  - [ ] "Mesh → texture → rig → retopo" pipeline
-  - [ ] "Generate motion from prompt" with all parameters
+- [x] **Pipeline Guidance** — Prefer composite generation flags for requested stages; chain sequential operations only from confirmed completed asset IDs. Use validate/run/status for custom graphs.
 
-- [ ] **Error Handling Reference** — Quick reference card for agents
-  - [ ] Common errors and resolutions
-  - [ ] "weights_available: false" handling
-  - [ ] VRAM insufficient handling
-  - [ ] 404/422 error meanings
+- [x] **Error/Readiness Guidance** — Stop on missing weights or validation errors; surface safe diagnostics and use the status tool matching the canonical ID type.
 
-- [ ] **VRAM Selection Logic** — Document exact VRAM thresholds
-  - [ ] Table: VRAM → Model for each feature
-  - [ ] Fallback logic when preferred model unavailable
+- [x] **Resource Selection Policy** — No client-side VRAM thresholds or guessed fallbacks; backend owns resource placement and readiness.
 
 #### Low Priority
-- [ ] **Agent Test Suite** — Automated tests for agent decision logic
-  - [ ] Mock tool responses, verify agent selects correct tool
-  - [ ] Test pipeline chaining logic
-  - [ ] Test error handling paths
-
-- [ ] **Multi-Agent Testing** — Verify multiple agents can work simultaneously
-  - [ ] Test workspace isolation
-  - [ ] Test concurrent workflow runs
+- [x] **Agent Guidance Contract Tests** — Mock MCP tools and verify exact tool-name routing guidance, composite-vs-manual pipeline rules, readiness/error paths and status/ID safeguards. These test bridge-provided instructions and proxy behavior, not an external LLM's private reasoning.
+- [x] **Multi-Agent Bridge Concurrency Test** — Two independent bridge/client instances submit workflow runs concurrently; tests verify workspace IDs and idempotency keys remain isolated end-to-end through the proxy.
 
 - [ ] **Documentation Sync** — Keep all docs in sync
   - [ ] `CAPABILITY_MATRIX.md` ↔ actual tools
-  - [ ] `AGENT_SYSTEM_PROMPT.md` ↔ actual tool signatures
-  - [ ] `README.md` ↔ actual capabilities
+  - [x] `src/system_prompt.py` ↔ MCP initialize guidance; schemas remain live in `tools/list`
+  

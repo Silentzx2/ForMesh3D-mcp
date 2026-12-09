@@ -134,3 +134,16 @@ async def test_empty_catalog_is_cached_instead_of_refetched_each_call() -> None:
     await registry.list_page(None)
 
     assert remote.calls == 1
+
+
+
+@pytest.mark.asyncio
+async def test_tool_names_require_a_completed_catalog_and_are_canonical() -> None:
+    registry = RemoteToolRegistry(PagedRemote(), cache_ttl=30)
+
+    with pytest.raises(RemoteCatalogError, match="has not been loaded"):
+        _ = registry.tool_names
+
+    await registry.refresh()
+
+    assert registry.tool_names == ("alpha", "beta")

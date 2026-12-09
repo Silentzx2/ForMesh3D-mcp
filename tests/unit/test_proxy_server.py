@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 import pytest
@@ -8,6 +9,7 @@ from mcp.types import CallToolResult, ListToolsResult, TextContent, Tool
 
 from config import BridgeConfig
 from proxy_server import normalize_remote_result, build_proxy_server
+from system_prompt import build_system_prompt
 from tools import RemoteToolRegistry
 
 
@@ -119,3 +121,149 @@ async def test_uncertain_failure_is_reported_without_replaying_call() -> None:
     assert remote.call_count == 1
     assert result.is_error is True
     assert "status may be unknown" in result.content[0].text
+
+
+
+@pytest.mark.asyncio
+async def test_initialize_instructions_include_only_live_remote_tool_names() -> None:
+    tool = Tool(name="remote_echo", input_schema={"type": "object", "properties": {}})
+
+    class FakeRemote:
+        async def list_tools(self, *, cursor: str | None = None) -> ListToolsResult:
+            return ListToolsResult(tools=[tool])
+
+        async def call_tool(self, name: str, arguments: dict[str, Any]) -> CallToolResult:
+            return CallToolResult(content=[], result_type="complete")
+
+    remote = FakeRemote()
+    config = BridgeConfig(remote_url="https://example.test/mcp", token="t" * 48)
+    registry = RemoteToolRegistry(remote, cache_ttl=30)
+    await registry.refresh()
+    server = build_proxy_server(remote, registry, config)
+
+    assert server.instructions is not None
+    assert server.instructions.endswith('["remote_echo"]' + chr(10))
+
+
+
+def test_agent_guidance_covers_tool_selection_pipeline_and_error_contracts() -> None:
+    prompt = build_system_prompt(
+        [
+            "generate_mesh_tool",
+            "texture_mesh_tool",
+            "auto_rig_mesh_tool",
+            "retopologize_mesh_tool",
+            "refine_mesh_tool",
+            "unwrap_uv_tool",
+            "segment_mesh_tool",
+            "generate_motion_tool",
+        ]
+    )
+
+    required_guidance = (
+        "Call only exact canonical names",
+        "Image-to-3D: generate_mesh_tool",
+        "Existing mesh: texture_mesh_tool",
+        "Text prompt to motion: generate_motion_tool",
+        "validate_workflow before run_workflow",
+        "operations sequential:",
+        "Never blindly replay",
+        "If weights are unavailable",
+        "A successful transport response does not mean async work has completed",
+    )
+    for rule in required_guidance:
+        assert rule in prompt, f"Missing agent guidance rule: {rule}"
+
+
+@pytest.mark.asyncio
+async def test_two_agent_bridges_keep_workspaces_isolated_during_concurrent_runs() -> None:
+    workflow_tool = Tool(
+        name="run_workflow",
+        input_schema={
+            "type": "object",
+            "properties": {
+                "workspace_id": {"type": "string"},
+                "idempotency_key": {"type": "string"},
+            },
+            "required": ["workspace_id", "idempotency_key"],
+        },
+    )
+
+    class SharedBackend:
+        def __init__(self) -> None:
+            self.calls: list[dict[str, str]] = []
+
+        async def list_tools(self, *, cursor: str | None = None) -> ListToolsResult:
+            return ListToolsResult(tools=[workflow_tool])
+
+        async def call_tool(
+            self, name: str, arguments: dict[str, Any]
+        ) -> CallToolResult:
+            assert name == "run_workflow"
+            await asyncio.sleep(0.01)
+            call = {
+                "workspace_id": str(arguments["workspace_id"]),
+                "idempotency_key": str(arguments["idempotency_key"]),
+            }
+            self.calls.append(call)
+            return CallToolResult(
+                content=[TextContent(type="text", text="workflow accepted")],
+                result_type="complete",
+                structured_content={
+                    "run_id": call["idempotency_key"],
+                    "workspace_id": call["workspace_id"],
+                },
+            )
+
+    class RemoteView:
+        def __init__(self, backend: SharedBackend) -> None:
+            self.backend = backend
+
+        async def list_tools(self, *, cursor: str | None = None) -> ListToolsResult:
+            return await self.backend.list_tools(cursor=cursor)
+
+        async def call_tool(
+            self, name: str, arguments: dict[str, Any]
+        ) -> CallToolResult:
+            return await self.backend.call_tool(name, arguments)
+
+    backend = SharedBackend()
+    remote_a = RemoteView(backend)
+    remote_b = RemoteView(backend)
+    config_a = BridgeConfig(remote_url="https://example.test/mcp", token="a" * 48)
+    config_b = BridgeConfig(remote_url="https://example.test/mcp", token="b" * 48)
+    registry_a = RemoteToolRegistry(remote_a, cache_ttl=30)
+    registry_b = RemoteToolRegistry(remote_b, cache_ttl=30)
+    await asyncio.gather(registry_a.refresh(), registry_b.refresh())
+    server_a = build_proxy_server(remote_a, registry_a, config_a)
+    server_b = build_proxy_server(remote_b, registry_b, config_b)
+
+    async with Client(server_a) as agent_a, Client(server_b) as agent_b:
+        result_a, result_b = await asyncio.gather(
+            agent_a.call_tool(
+                "run_workflow",
+                {"workspace_id": "workspace_alpha", "idempotency_key": "run_alpha"},
+            ),
+            agent_b.call_tool(
+                "run_workflow",
+                {"workspace_id": "workspace_beta", "idempotency_key": "run_beta"},
+            ),
+        )
+
+    assert result_a.structured_content == {
+        "run_id": "run_alpha",
+        "workspace_id": "workspace_alpha",
+    }
+    assert result_b.structured_content == {
+        "run_id": "run_beta",
+        "workspace_id": "workspace_beta",
+    }
+    assert len(backend.calls) == 2
+    assert {call["workspace_id"] for call in backend.calls} == {
+        "workspace_alpha",
+        "workspace_beta",
+    }
+    assert {call["idempotency_key"] for call in backend.calls} == {
+        "run_alpha",
+        "run_beta",
+    }

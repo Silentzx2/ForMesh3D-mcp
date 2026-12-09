@@ -78,6 +78,13 @@ class RemoteToolRegistry:
         self._loaded = False
         self._lock = asyncio.Lock()
 
+    @property
+    def tool_names(self) -> tuple[str, ...]:
+        """Return canonical names from the last completed remote catalog refresh."""
+        if not self._loaded:
+            raise RemoteCatalogError("Remote tool catalog has not been loaded")
+        return tuple(tool.name for tool in self._tools)
+
     def _is_fresh(self) -> bool:
         return self._loaded and (time.monotonic() - self._loaded_at) < self._cache_ttl
 

@@ -107,14 +107,31 @@ class RemoteMCPClient:
             limits=limits,
             follow_redirects=False,
         )
-        await self._http_stack.enter_async_context(self._http_client)
         try:
+            await self._http_stack.enter_async_context(self._http_client)
             async with self._session_lock:
                 await self._open_session()
+        except asyncio.CancelledError:
+            self._state = SessionState.CLOSED
+            try:
+                await self._http_stack.aclose()
+            except Exception:
+                logger.warning("Failed to close remote MCP resources after cancelled startup")
+            finally:
+                self._http_client = None
+                self._session_stack = None
+                self._client = None
+            raise
         except Exception as exc:
             self._state = SessionState.CLOSED
-            await self._http_stack.aclose()
-            self._http_client = None
+            try:
+                await self._http_stack.aclose()
+            except Exception:
+                logger.warning("Failed to close remote MCP resources after startup failure")
+            finally:
+                self._http_client = None
+                self._session_stack = None
+                self._client = None
             raise RemoteConnectionError(
                 _safe_connection_error_message(exc, action="initialize")
             ) from exc
@@ -132,8 +149,12 @@ class RemoteMCPClient:
         client = Client(transport, read_timeout_seconds=self._config.read_timeout)
         try:
             await stack.enter_async_context(client)
-        except Exception:
-            await stack.aclose()
+        except BaseException:
+            # Preserve cancellation while releasing any partially entered resources.
+            try:
+                await stack.aclose()
+            except Exception:
+                logger.warning("Failed to close a partially initialized MCP session")
             raise
         self._session_stack = stack
         self._client = client

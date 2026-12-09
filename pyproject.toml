@@ -53,6 +53,7 @@ py-modules = [
   "errors",
   "proxy_server",
   "remote_client",
+  "system_prompt",
   "tools",
   "version",
 ]

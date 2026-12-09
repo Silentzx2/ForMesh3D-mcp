@@ -230,3 +230,73 @@ async def test_init_404_raises_safe_remote_connection_error(
     with pytest.raises(RemoteConnectionError, match="HTTP 404"):
         async with RemoteMCPClient(_make_config()):
             pass
+
+
+
+@pytest.mark.asyncio
+async def test_initialization_cancellation_closes_http_client_and_resets_state(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    closed = False
+
+    class FakeAsyncClient:
+        def __init__(self, **_kwargs: Any) -> None:
+            pass
+
+        async def __aenter__(self) -> FakeAsyncClient:
+            return self
+
+        async def __aexit__(self, *_args: Any) -> None:
+            nonlocal closed
+            closed = True
+
+    class CancelledClient:
+        def __init__(self, _transport: Any, *, read_timeout_seconds: float) -> None:
+            pass
+
+        async def __aenter__(self) -> CancelledClient:
+            raise asyncio.CancelledError
+
+        async def __aexit__(self, *_args: Any) -> None:
+            return None
+
+    monkeypatch.setattr(remote_client.httpx2, "AsyncClient", FakeAsyncClient)
+    monkeypatch.setattr(remote_client, "Client", CancelledClient)
+    monkeypatch.setattr(remote_client, "streamable_http_client", lambda *_a, **_kw: object())
+
+    client = RemoteMCPClient(_make_config())
+    with pytest.raises(asyncio.CancelledError):
+        await client.__aenter__()
+
+    assert closed is True
+    assert client.state is SessionState.CLOSED
+    assert client._http_client is None
+    assert client._session_stack is None
+    assert client._client is None
+
+
+
+@pytest.mark.asyncio
+async def test_http_client_entry_cancellation_resets_session_state(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class CancelledAsyncClient:
+        def __init__(self, **_kwargs: Any) -> None:
+            pass
+
+        async def __aenter__(self) -> CancelledAsyncClient:
+            raise asyncio.CancelledError
+
+        async def __aexit__(self, *_args: Any) -> None:
+            return None
+
+    monkeypatch.setattr(remote_client.httpx2, "AsyncClient", CancelledAsyncClient)
+
+    client = RemoteMCPClient(_make_config())
+    with pytest.raises(asyncio.CancelledError):
+        await client.__aenter__()
+
+    assert client.state is SessionState.CLOSED
+    assert client._http_client is None
+    assert client._session_stack is None
+    assert client._client is None

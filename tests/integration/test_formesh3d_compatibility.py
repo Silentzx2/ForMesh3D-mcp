@@ -1,4 +1,4 @@
-"""End-to-end compatibility tests mirroring all 19 ForMesh3D remote MCP tools."""
+"""End-to-end compatibility tests mirroring all 28 ForMesh3D remote MCP tools."""
 
 from __future__ import annotations
 
@@ -168,6 +168,7 @@ FORMESH3D_TOOLS: tuple[Tool, ...] = (
             "properties": {
                 "filename": {"type": "string"},
                 "image_base64": {"type": "string"},
+                "workspace_id": {"type": ["string", "null"]},
             },
             "required": ["filename", "image_base64"],
         },
@@ -202,6 +203,105 @@ FORMESH3D_TOOLS: tuple[Tool, ...] = (
             "required": ["file_id"],
         },
     ),
+    Tool(
+        name="create_workspace",
+        description="Create a new workspace (idempotent).",
+        input_schema={"type":"object","properties":{
+            "workspace_id":{"type":"string"},"name":{"type":["string","null"]}},
+            "required":["workspace_id"]},
+    ),
+    Tool(
+        name="generate_mesh_tool",
+        description="Generate mesh with optional retopo/texture/rig/refine.",
+        input_schema={"type":"object","properties":{
+            "workspace_id":{"type":"string"},"image_file_id":{"type":"string"},
+            "model_id":{"type":["string","null"]},"available_vram_mb":{"type":["integer","null"]},
+            "retopo":{"type":"boolean"},"texture":{"type":"boolean"},"rig":{"type":"boolean"},
+            "refine":{"type":"boolean"},"polycount":{"type":["integer","null"]},
+            "texture_params":{"type":["object","null"]},"refine_params":{"type":["object","null"]}},
+            "required":["workspace_id","image_file_id"]},
+    ),
+    Tool(
+        name="texture_mesh_tool",
+        description="Apply PBR texture to an existing mesh.",
+        input_schema={"type":"object","properties":{
+            "workspace_id":{"type":"string"},"mesh_file_id":{"type":"string"},
+            "image_file_id":{"type":["string","null"]},"model_id":{"type":["string","null"]},
+            "available_vram_mb":{"type":["integer","null"]},
+            "material_style":{"type":"string","default":"realistic"},
+            "texture_resolution":{"type":"integer","default":2048}},
+            "required":["workspace_id","mesh_file_id"]},
+    ),
+    Tool(
+        name="auto_rig_mesh_tool",
+        description="Auto-rig mesh.",
+        input_schema={"type":"object","properties":{
+            "workspace_id":{"type":"string"},"mesh_file_id":{"type":"string"},
+            "model_id":{"type":["string","null"]},"available_vram_mb":{"type":["integer","null"]},
+            "faces_target_count":{"type":["integer","null"]},"top_k":{"type":["integer","null"]},
+            "top_p":{"type":["number","null"]},"temperature":{"type":["number","null"]},
+            "repetition_penalty":{"type":["number","null"]},"num_beams":{"type":["integer","null"]},
+            "use_skeleton":{"type":["boolean","null"]},"use_transfer":{"type":["boolean","null"]},
+            "use_postprocess":{"type":["boolean","null"]}},
+            "required":["workspace_id","mesh_file_id"]},
+    ),
+    Tool(
+        name="retopologize_mesh_tool",
+        description="Retopologize mesh.",
+        input_schema={"type":"object","properties":{
+            "workspace_id":{"type":"string"},"mesh_file_id":{"type":"string"},
+            "model_id":{"type":["string","null"]},"available_vram_mb":{"type":["integer","null"]},
+            "quad_ratio":{"type":"number","default":0.95},
+            "target_polycount":{"type":["integer","null"]}},
+            "required":["workspace_id","mesh_file_id"]},
+    ),
+    Tool(
+        name="refine_mesh_tool",
+        description="Refine mesh geometry with an image.",
+        input_schema={"type":"object","properties":{
+            "workspace_id":{"type":"string"},"mesh_file_id":{"type":"string"},
+            "image_file_id":{"type":"string"},"model_id":{"type":["string","null"]},
+            "available_vram_mb":{"type":["integer","null"]},
+            "resolution":{"type":"integer","default":1024},
+            "num_inference_steps":{"type":"integer","default":25},
+            "remove_background":{"type":"boolean","default":False}},
+            "required":["workspace_id","mesh_file_id","image_file_id"]},
+    ),
+    Tool(
+        name="unwrap_uv_tool",
+        description="Unwrap and pack mesh UVs.",
+        input_schema={"type":"object","properties":{
+            "workspace_id":{"type":"string"},"mesh_file_id":{"type":"string"},
+            "model_id":{"type":["string","null"]},"available_vram_mb":{"type":["integer","null"]},
+            "distortion_threshold":{"type":"number","default":1.25},
+            "pack_method":{"type":"string","default":"blender"}},
+            "required":["workspace_id","mesh_file_id"]},
+    ),
+    Tool(
+        name="segment_mesh_tool",
+        description="Segment a mesh into semantic parts.",
+        input_schema={"type":"object","properties":{
+            "workspace_id":{"type":"string"},"mesh_file_id":{"type":"string"},
+            "model_id":{"type":["string","null"]},"available_vram_mb":{"type":["integer","null"]},
+            "num_parts":{"type":"integer","default":8},
+            "method":{"type":"string","default":"semantic"}},
+            "required":["workspace_id","mesh_file_id"]},
+    ),
+    Tool(
+        name="generate_motion_tool",
+        description="Generate motion from a text prompt.",
+        input_schema={"type":"object","properties":{
+            "workspace_id":{"type":"string"},"prompt":{"type":"string"},
+            "model_id":{"type":["string","null"]},"available_vram_mb":{"type":["integer","null"]},
+            "duration":{"type":["number","null"]},"checkpoint":{"type":["string","null"]},
+            "seed":{"type":["integer","null"]},"target_skeleton":{"type":"string","default":"core"},
+            "post_process":{"type":"boolean","default":True},"cfg_weight":{"type":["number","null"]},
+            "num_denoising_steps":{"type":["integer","null"]},
+            "target_bones":{"type":["array","null"],"items":{"type":"string"}},
+            "input_asset_id":{"type":["string","null"]}},
+            "required":["workspace_id","prompt"]},
+    ),
+
 )
 
 
@@ -265,11 +365,15 @@ class MockForMesh3DRemote:
                 is_error=True,
                 result_type="complete",
             )
+        if name == "create_workspace":
+            return FastMCP3Result({"workspace_id": arguments["workspace_id"], "name": arguments.get("name")})
+        if name == "generate_mesh_tool":
+            return FastMCP3Result({"file_id": "file_generated", "workspace_id": arguments["workspace_id"]})
         raise AssertionError(f"Unexpected tool call: {name}")
 
 
 @pytest.mark.asyncio
-async def test_all_19_formesh3d_tools_are_discovered_and_forwarded() -> None:
+async def test_all_28_formesh3d_tools_are_discovered_and_forwarded() -> None:
     remote = MockForMesh3DRemote()
     cfg = BridgeConfig(remote_url="https://studio.example/mcp", token="t" * 48)
     registry = RemoteToolRegistry(remote, cache_ttl=30)
@@ -278,7 +382,7 @@ async def test_all_19_formesh3d_tools_are_discovered_and_forwarded() -> None:
 
     async with Client(server) as client:
         listing = await client.list_tools()
-        assert len(listing.tools) == 19
+        assert len(listing.tools) == 28
         assert {item.name for item in listing.tools} == {t.name for t in FORMESH3D_TOOLS}
 
         health = await client.call_tool("backend_health", {})
@@ -298,6 +402,21 @@ async def test_all_19_formesh3d_tools_are_discovered_and_forwarded() -> None:
             "run": {"run_id": "run_001", "workspace_id": "ws_alpha", "status": "queued"},
             "attempts": [],
             "deduplicated": False,
+        }
+
+        workspace = await client.call_tool(
+            "create_workspace", {"workspace_id": "ws_alpha", "name": "Agent Workspace"}
+        )
+        assert workspace.structured_content == {
+            "workspace_id": "ws_alpha", "name": "Agent Workspace"
+        }
+
+        generated = await client.call_tool(
+            "generate_mesh_tool",
+            {"workspace_id": "ws_alpha", "image_file_id": "file_source"},
+        )
+        assert generated.structured_content == {
+            "file_id": "file_generated", "workspace_id": "ws_alpha"
         }
 
         bad_job = await client.call_tool("get_job_status", {"job_id": "../bad"})
