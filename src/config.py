@@ -133,7 +133,7 @@ def config_file() -> Path:
 
 
 def env_file() -> Path:
-    """Human-edited credential file; the wizard never writes it."""
+    """Credential file; single source of truth for endpoint and token."""
     return config_dir() / ".env"
 
 
@@ -157,32 +157,64 @@ def _env(name: str) -> str:
     return os.getenv(name) or stored_env(name)
 
 
-def load_settings() -> dict[str, Any]:
-    path = config_file()
-    if not path.exists():
-        return {}
+def save_env(endpoint: str | None = None, token: str | None = None) -> None:
+    """Atomically write endpoint and/or token to .env file."""
+    path = env_file()
+    directory = path.parent
+    directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if os.name != "nt":
+        directory.chmod(0o700)
+
+    # Read existing content
+    existing: dict[str, str] = {}
+    if path.exists():
+        try:
+            lines = path.read_text(encoding="utf-8").splitlines()
+            for line in lines:
+                line = line.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                key, _, value = line.partition("=")
+                existing[key.strip()] = value.strip().strip('"').strip("'")
+        except OSError:
+            pass
+
+    if endpoint is not None:
+        existing["FORMESH_MCP_URL"] = validate_endpoint(endpoint)
+    if token is not None:
+        existing["FORMESH_MCP_TOKEN"] = validate_token(token)
+
+    # Write atomically
+    fd, temporary_name = tempfile.mkstemp(prefix=f".{path.name}-", suffix=".tmp", dir=path.parent)
+    temporary_path = Path(temporary_name)
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
-        raise ConfigurationError(
-            "Saved configuration is unreadable; run `fm3d --setup` again"
-        ) from exc
-    if not isinstance(data, dict) or data.get("version") != 1:
-        raise ConfigurationError(
-            "Saved configuration has an unsupported format; run `fm3d --setup`"
-        )
-    endpoint = data.get("endpoint")
-    if not isinstance(endpoint, str):
-        raise ConfigurationError(
-            "Saved configuration has no valid endpoint; run `fm3d --setup`"
-        )
+        if os.name != "nt":
+            os.fchmod(fd, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            for key in ("FORMESH_MCP_URL", "FORMESH_MCP_TOKEN"):
+                if key in existing:
+                    stream.write(f"{key}={existing[key]}\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary_path, path)
+        if os.name != "nt":
+            path.chmod(0o600)
+    except BaseException:
+        temporary_path.unlink(missing_ok=True)
+        raise
+
+
+def load_settings() -> dict[str, Any]:
+    """Load settings from .env file (single source of truth)."""
+    endpoint = stored_env("FORMESH_MCP_URL")
+    if not endpoint:
+        return {}
     return {"endpoint": validate_endpoint(endpoint)}
 
 
 def save_settings(endpoint: str) -> None:
-    """Atomically persist non-secret settings with owner-only permissions."""
-    payload = json.dumps({"version": 1, "endpoint": validate_endpoint(endpoint)}, indent=2) + "\n"
-    _write_private_file(config_file(), payload)
+    """Atomically persist endpoint to .env file."""
+    save_env(endpoint=endpoint)
 
 
 def _write_private_file(path: Path, payload: str) -> None:
@@ -210,7 +242,7 @@ def _write_private_file(path: Path, payload: str) -> None:
 
 
 def token_file() -> Path:
-    """Token file used only when no OS keyring is available."""
+    """Legacy token file path (deprecated; .env is now the single source of truth)."""
     return config_dir() / "token"
 
 

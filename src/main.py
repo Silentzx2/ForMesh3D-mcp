@@ -25,16 +25,12 @@ from config import (
     ConfigurationError,
     config_dir,
     data_dir,
-    delete_token,
     env_file,
-    keyring_available,
     load_settings,
-    read_token,
-    save_settings,
+    save_env,
     stored_env,
     validate_endpoint,
     validate_token,
-    write_token,
 )
 from version import __version__
 
@@ -206,20 +202,18 @@ def _ask_token(current_token: str | None = None) -> str:
 
 
 def _save_credentials(endpoint: str, token: str) -> None:
-    """Update keyring and endpoint while preserving the old token on config-write failure."""
-    previous_token = read_token()
+    """Update .env file with endpoint and token, preserving old values on failure."""
+    previous_endpoint = _endpoint_from_settings()
+    previous_token = _token_from_settings()
     try:
-        write_token(token)
-        save_settings(endpoint)
+        save_env(endpoint=endpoint, token=token)
     except BaseException:
-        # Also runs on Ctrl+C so a half-written setup leaves no stale token behind.
         try:
-            if previous_token is None:
-                from config import delete_token
-
-                delete_token()
+            if previous_endpoint is None and previous_token is None:
+                # Remove .env file if it was newly created
+                env_file().unlink(missing_ok=True)
             else:
-                write_token(previous_token)
+                save_env(endpoint=previous_endpoint, token=previous_token)
         except Exception as rollback_error:
             logging.getLogger(__name__).error(
                 "Could not roll back the OS keyring update (%s)", type(rollback_error).__name__
@@ -236,10 +230,12 @@ def _endpoint_from_settings() -> str:
     return validate_endpoint(endpoint)
 
 
-def _token_from_settings() -> str:
-    token = os.getenv("FORMESH_MCP_TOKEN") or stored_env("FORMESH_MCP_TOKEN") or read_token()
+def _token_from_settings(required: bool = True) -> str | None:
+    token = os.getenv("FORMESH_MCP_TOKEN") or stored_env("FORMESH_MCP_TOKEN")
     if not token:
-        raise ConfigurationError("No personal MCP token configured; run `fm3d --setup`")
+        if required:
+            raise ConfigurationError("No personal MCP token configured; run `fm3d --setup`")
+        return None
     return validate_token(token)
 
 
@@ -376,7 +372,7 @@ def run_status() -> int:
     if env_token:
         token_source = "env"
     elif stored_token:
-        token_source = "keyring" if keyring_available() else "file"
+        token_source = "file"
     else:
         token_source = "none"
     print(
@@ -411,15 +407,10 @@ def run_setup(
         sys.stdout.write("\033[2J\033[H")
         sys.stdout.flush()
     ui.banner()
-    has_keyring = keyring_available()
     previous_endpoint = load_settings().get("endpoint", "")
-    previous_token = read_token()
+    previous_token = _token_from_settings(required=False)
     print(ui.paint("  Connect this local bridge to your ForMesh3D server.", "dim"))
-    if has_keyring:
-        print("  The endpoint is stored in your user config; the token stays in your OS keyring.\n")
-    else:
-        print("  The endpoint and token are stored in your user config with owner-only permissions")
-        print("  because no OS keyring is available on this host.\n")
+    print("  The endpoint and token are stored in your .env file with owner-only permissions (0600).\n")
 
     if endpoint:
         endpoint = validate_endpoint(endpoint)
@@ -449,16 +440,11 @@ def run_setup(
 
     ui.step(2, 3, "Saving configuration securely")
     if token:
-        _save_credentials(endpoint, token)
-        ui.success(f"Endpoint saved to {config_dir() / 'config.json'}")
-        if has_keyring:
-            ui.success("Personal token saved to the OS keyring (never written to a config file)")
-        else:
-            ui.success("Personal token saved with owner-only permissions (0600)")
-            ui.warning("No OS keyring found; the token file is protected by file permissions only")
+        save_env(endpoint=endpoint, token=token)
+        ui.success(f"Endpoint and token saved to {env_file()}")
     else:
-        save_settings(endpoint)
-        ui.success(f"Endpoint saved to {config_dir() / 'config.json'}")
+        save_env(endpoint=endpoint)
+        ui.success(f"Endpoint saved to {env_file()}")
         ui.warning("No token configured yet; remote probe skipped")
         print(
             ui.paint(
@@ -500,12 +486,12 @@ def run_endpoint(
     if token_value is not None:
         token = validate_token(token_value)
         count = _probe(safe_endpoint, token, ui, "Testing the new endpoint and token")
-        _save_credentials(safe_endpoint, token)
+        save_env(endpoint=safe_endpoint, token=token)
         ui.success(f"Endpoint and token saved. Remote catalog exposes {count} tools")
     else:
-        token = _token_from_settings()
+        token = _token_from_settings(required=True)
         count = _probe(safe_endpoint, token, ui, "Testing the new endpoint")
-        save_settings(safe_endpoint)
+        save_env(endpoint=safe_endpoint)
         ui.success(f"Endpoint updated. Remote catalog currently exposes {count} tools")
     if agent:
         register_agent(agent, ui)
@@ -520,8 +506,8 @@ def run_token(ui: TerminalUI, value: str | None = None, agent: str | None = None
     else:
         token = validate_token(value)
     _probe(endpoint, token, ui, "Verifying the new token")
-    write_token(token)
-    ui.success("Token rotated and saved")
+    save_env(token=token)
+    ui.success("Token rotated and saved to .env")
     if agent:
         register_agent(agent, ui)
     return 0
@@ -626,7 +612,8 @@ def run_reinstall(ui: TerminalUI) -> int:
 
 def run_uninstall(ui: TerminalUI) -> int:
     ui.step(1, 1, "Removing ForMesh3D MCP")
-    delete_token()
+    # Remove .env file (single source of truth for endpoint and token)
+    env_file().unlink(missing_ok=True)
     bin_dir = _uv_tool_bin()
     uv = shutil.which("uv")
     if uv:
