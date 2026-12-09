@@ -1,11 +1,7 @@
 {
   "mcpServers": {
     "formesh3d": {
-      "command": "formesh3d-mcp",
-      "env": {
-        "FORMESH_MCP_URL": "https://YOUR_FORMESH3D_HOST/mcp",
-        "FORMESH_MCP_TOKEN": "YOUR_PERSONAL_MCP_TOKEN"
-      }
+      "command": "fm3d"
     }
   }
 }

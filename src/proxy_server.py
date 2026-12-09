@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from typing import Any, cast
+from typing import Any
 
 from mcp.server import Server, ServerRequestContext
 from mcp.types import (
@@ -17,10 +17,10 @@ from mcp.types import (
     Tool,
 )
 
-from formesh3d_mcp import __version__
-from formesh3d_mcp.config import BridgeConfig
-from formesh3d_mcp.errors import RemoteCatalogError
-from formesh3d_mcp.tool_registry import RemoteToolRegistry
+from config import BridgeConfig
+from errors import RemoteCatalogError, RemoteConnectionError
+from tools import RemoteToolRegistry, dump_wire_payload, known_wire_keys
+from version import __version__
 
 logger = logging.getLogger(__name__)
 
@@ -42,25 +42,12 @@ def _safe_error(message: str) -> CallToolResult:
 
 
 def normalize_remote_result(remote_result: Any) -> CallToolResult:
-    if not hasattr(remote_result, "model_dump"):
-        raise ValueError("Remote MCP returned an untyped tool result")
-    raw_payload: Any = remote_result.model_dump(mode="json", by_alias=True, exclude_none=True)
-    if not isinstance(raw_payload, dict):
-        raise ValueError("Remote MCP returned a malformed tool result")
-    payload = cast(dict[str, Any], raw_payload)
-    known_keys: set[str] = set()
-    fields: dict[str, Any] = CallToolResult.model_fields
-    for name, field_info in fields.items():
-        known_keys.add(name)
-        if field_info.alias:
-            known_keys.add(field_info.alias)
-        if field_info.serialization_alias:
-            known_keys.add(field_info.serialization_alias)
-    unknown_keys = set(payload) - known_keys
+    payload = dump_wire_payload(remote_result, error_cls=ValueError, label="tool result")
+    unknown_keys = set(payload) - known_wire_keys(CallToolResult)
     if unknown_keys:
         names = ", ".join(sorted(str(key) for key in unknown_keys)[:5])
         raise ValueError(f"Remote MCP result has unsupported fields: {names}")
-    # 2025-era servers omit resultType; v2 expects complete for a normal result.
+    # 2025-era servers (including ForMesh3D FastMCP 3.4.x) omit resultType; v2 expects complete.
     payload.setdefault("resultType", "complete")
     return CallToolResult.model_validate(payload)
 
@@ -77,6 +64,8 @@ def build_proxy_server(
     ) -> ListToolsResult:
         try:
             return await registry.list_page(params.cursor if params is not None else None)
+        except ValueError:
+            raise
         except Exception as exc:
             logger.warning("Remote tool catalog request failed (%s)", type(exc).__name__)
             raise RemoteCatalogError(
@@ -88,6 +77,8 @@ def build_proxy_server(
     ) -> CallToolResult:
         try:
             tool: Tool | None = await registry.resolve(params.name)
+        except RemoteConnectionError as exc:
+            return _safe_error(str(exc))
         except Exception as exc:
             logger.warning("Remote tool catalog refresh failed (%s)", type(exc).__name__)
             return _safe_error(
@@ -115,19 +106,21 @@ def build_proxy_server(
             if result_size > config.max_result_bytes:
                 return _safe_error(
                     "The remote tool result exceeded the local forwarding limit. "
-                    "The ForMesh3D operation "
-                    "may already have completed; check its job/workspace status before retrying."
+                    "The ForMesh3D operation may already have completed; check its job/workspace "
+                    "status before retrying."
                 )
             return result
         except asyncio.CancelledError:
             raise
+        except RemoteConnectionError as exc:
+            # Raised only before the request is dispatched (during session establishment).
+            return _safe_error(str(exc))
         except Exception as exc:
             # Do not include exception text: HTTP/MCP errors can expose URLs or server details.
             logger.warning("Remote tool call failed (%s)", type(exc).__name__)
             return _safe_error(
-                "The ForMesh3D remote call failed or timed out. "
-                "Its execution status may be unknown; "
-                "check the ForMesh3D job/workspace before retrying. "
+                "The ForMesh3D remote call failed or timed out. Its execution status may be "
+                "unknown; check the ForMesh3D job/workspace before retrying. "
                 "This bridge does not replay tool calls."
             )
 
@@ -137,8 +130,11 @@ def build_proxy_server(
         instructions=(
             "Forward tools from the user's configured ForMesh3D MCP server. "
             "Tool names, schemas, and business logic are owned by the remote server. "
-            "Do not assume a failed connection means a mutating remote operation was not accepted; "
-            "verify its job or workspace before retrying."
+            "Use canonical IDs returned by tools (Job IDs and Operation IDs are distinct). "
+            "Generation and workflow runs are asynchronous; reuse the same idempotency_key "
+            "only when intentionally retrying run_workflow. Do not assume a failed connection "
+            "means a mutating remote operation was not accepted; verify its job or workspace "
+            "before retrying."
         ),
         on_list_tools=list_tools,
         on_call_tool=call_tool,

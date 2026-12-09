@@ -1,27 +1,59 @@
 # Architecture
 
-## Purpose
+## Responsibility boundary
 
-This repository provides a local STDIO MCP server that forwards tools exposed by the user's existing ForMesh3D remote MCP endpoint. It owns transport adaptation only.
+`fm3d` is a local protocol bridge. An MCP host launches it as a child process using STDIO. The bridge connects to one configured ForMesh3D remote endpoint using the official MCP Python SDK's Streamable HTTP client and forwards the remote tool catalog and tool calls.
 
-## Request path
+```text
+Local MCP Host
+    │ STDIO
+    ▼
+fm3d (local native/Python executable)
+  ├─ CLI + secure first-run setup
+  ├─ low-level MCP Server
+  ├─ remote Tool Registry (cache + pagination)
+  └─ authenticated MCP Client
+       │ Streamable HTTP + Bearer token
+       ▼
+ForMesh3D remote /mcp
+       │
+       ▼
+Existing ForMesh3D API / scheduler / workers / storage
+```
 
-1. An MCP host starts the local formesh3d-mcp executable and communicates over STDIO.
-2. The local server connects to the configured remote endpoint over Streamable HTTP with the user's personal Bearer token.
-3. tools/list discovers and caches the live remote tool catalog, following remote pagination.
-4. tools/call forwards the original tool name and JSON arguments to the remote server.
-5. The local server returns the remote content and structured result without flattening it to text.
+The ForMesh3D backend remains authoritative for tool implementations, model schemas, GPU placement, jobs, workspaces, assets and persistence. This repository contains no second implementation of ForMesh3D domain logic.
 
-## Boundaries
+## Source layout
 
-The bridge must not implement ForMesh3D business logic, access its database/filesystem, run models, load CUDA/PyTorch, or create another job scheduler. The remote server remains authoritative for tools, schemas, validation, workspaces, jobs, persistence and GPU execution.
+All Python modules are directly under `src/`; there is intentionally no nested `src/formesh3d_mcp/` package directory. The distribution is built as top-level Python modules. The CLI has two public executable names: `fm3d` and `formesh3d`.
 
-## Compatibility
+## Request lifecycle
 
-The current upstream bridge target is the official MCP Python SDK 2.x. SDK client auto-negotiation supports the remote server's older handshake-era protocol and current protocol versions. The remote tool/result models are revalidated locally. Unsupported fields fail visibly instead of being silently discarded. Legacy tool results without resultType are normalized to complete.
+1. The CLI loads endpoint configuration and retrieves the bearer token from the OS keyring (environment overrides are available for managed setups).
+2. A single `httpx2.AsyncClient` is created with bearer auth, bounded connection pool and separate connect/read timeouts.
+3. The official MCP `Client` initializes a Streamable HTTP session and negotiates the protocol.
+4. Initial remote `tools/list` pagination completes before local STDIO starts. Invalid authentication, unreachable endpoints or unsupported schemas fail startup.
+5. The local low-level `Server` answers `tools/list` from the cached remote catalog.
+6. For `tools/call`, the bridge validates local payload limits and forwards the exact tool name and arguments to the remote server.
+7. The remote `CallToolResult` is validated and forwarded. It is not flattened into text.
+8. When STDIO closes, the remote session and HTTP client are closed.
 
-## Lifecycle and reliability
+## Credential lifecycle
 
-One remote client, HTTP connection pool and local STDIO server live for the process lifetime. Catalog refresh uses a bounded cache. Tool calls can run concurrently up to a configured limit. A remote call is never automatically replayed after a timeout or ambiguous disconnect because a mutating operation may already have been accepted.
+The setup wizard probes the endpoint before storing credentials. Endpoint configuration is saved in an owner-only local JSON file; the bearer token is stored using an OS credential manager via Python Keyring. The package does not fall back to plaintext token storage. Token rotation validates the new token before replacing the existing keyring entry.
 
-STDOUT is reserved for MCP protocol data. Diagnostics go to STDERR.
+## Performance model
+
+The bridge uses async handlers, one long-lived remote session and an HTTP connection pool reused across calls. A Nuitka standalone binary is built locally during setup when a native C toolchain is available. Keyring backend modules and their distribution metadata are bundled explicitly because the OS backend is discovered at runtime. Native compilation can reduce Python startup/import overhead; it cannot reduce the remote service's network, queue or GPU execution time. End-to-end speed claims require measured benchmarks.
+
+## Tool execution semantics
+
+The bridge uses bounded concurrency (default 8) and does not replay a tool call after a timeout or disconnect because a remote state-changing operation may already have been accepted. Unsupported remote schema/result fields fail visibly rather than being silently discarded.
+
+## Non-goals
+
+- No local model/GPU execution, CUDA, PyTorch or checkpoints.
+- No second FastAPI service, database, Redis queue or worker.
+- No duplicate ForMesh3D tool business logic.
+- No local HTTP listener; local transport is STDIO.
+- No plaintext bearer-token configuration fallback.

@@ -4,10 +4,10 @@ from __future__ import annotations
 
 from mcp.server.stdio import stdio_server
 
-from formesh3d_mcp.config import BridgeConfig
-from formesh3d_mcp.proxy_server import build_proxy_server
-from formesh3d_mcp.remote_client import RemoteMCPClient
-from formesh3d_mcp.tool_registry import RemoteToolRegistry
+from config import BridgeConfig
+from proxy_server import build_proxy_server
+from remote_client import RemoteMCPClient
+from tools import RemoteToolRegistry
 
 
 async def run_stdio(config: BridgeConfig) -> None:

@@ -1,9 +1,5 @@
-# MCP host examples
+# MCP client examples
 
-These examples use placeholders only. Replace them locally with the actual endpoint/token and never commit real credentials.
+These examples launch the locally configured `fm3d` bridge. Run `fm3d --setup` once in the same OS user account first; the bearer token is retrieved from the operating-system keyring and is not embedded in these JSON files.
 
-- Cursor: see cursor-mcp.json.
-- Claude Code: use the CLI registration shown in the root README and provide the required environment variables to the user-level process.
-- VS Code / Copilot: see vscode-copilot-mcp.json.
-
-Host configuration formats can change; consult the current official host documentation before deployment.
+Client config formats can change. Check the current documentation for your MCP host before copying an example.

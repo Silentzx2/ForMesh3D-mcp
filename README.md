@@ -1,102 +1,99 @@
-# ForMesh3D MCP Bridge
+# ForMesh3D MCP
+
+![ForMesh3D MCP banner](assets/formesh3d-mcp-banner.png)
 
 [![CI](https://github.com/Silentzx2/ForMesh3D-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/Silentzx2/ForMesh3D-mcp/actions/workflows/ci.yml)
 
-A small local **STDIO MCP server** that exposes the tools from your existing ForMesh3D remote MCP server. It is a transport bridge, not another 3D backend: models, GPU execution, workspace state and tool business logic remain on your ForMesh3D server.
+A fast local **STDIO MCP bridge** for your ForMesh3D server. It exposes the remote server's live tools to Cursor, Claude Code, VS Code and other MCP clients without copying backend logic, models, scheduler code or GPU workloads onto the user's machine.
 
-## Architecture
+## How it works
 
 ```text
-Cursor / Claude Code / VS Code / another MCP host
-                  │ MCP over STDIO
-                  ▼
-       formesh3d-mcp (local Python process)
-          │ dynamic tools/list + tools/call
-          │ Authorization: Bearer <personal token>
-          ▼
-       ForMesh3D remote MCP /mcp
-          │ existing FastAPI, scheduler and workers
-          ▼
-       Models · GPU · Jobs · Workspaces · Assets
+Cursor / Claude Code / VS Code / any MCP host
+                    │ MCP over STDIO
+                    ▼
+             fm3d (local process)
+              │ tools/list + tools/call
+              │ HTTPS + Bearer token
+              ▼
+          ForMesh3D remote /mcp
+              │ existing API and workers
+              ▼
+       Models · GPU · Jobs · Workspaces
 ```
 
-The bridge discovers the remote tool catalog at runtime. It does not duplicate tool names, schemas or business logic. Remote tools added or removed on the ForMesh3D server appear after the local catalog cache expires (30 seconds by default) or the local client refreshes its tool list.
+The bridge discovers the live remote tool catalog. Tool names, arguments, schemas and results are forwarded from the ForMesh3D server; this project does not maintain a second tool catalog.
 
 ## Install
 
-Requirements: Linux or macOS, `curl`, and a ForMesh3D personal MCP bearer token. The installer installs `uv` when missing, downloads this repository at the selected Git ref and installs the CLI using `uv tool install`. It does not install CUDA, PyTorch or model weights.
-
-### Current repository visibility
-
-This GitHub repository is currently **private**. An unauthenticated `raw.githubusercontent.com` curl command will therefore not work unless the repository is made public. Do not make the repository public just to use the installer; that is a separate visibility decision.
-
-For a private repository, use a GitHub token with read access to this repository. The following fetches the installer using the authenticated GitHub Contents API; the token is passed through curl's stdin config rather than a command-line argument. The installer then uses the token to fetch the source archive. Use `main` for the repository default branch. `FORMESH3D_MCP_REF` can instead target another branch or a tag such as `refs/tags/v0.1.0`.
+The one-line installer is intended for the public release:
 
 ```bash
-export GH_TOKEN="$(gh auth token)"
-export FORMESH3D_MCP_REF="main"
-set -o pipefail
-printf 'header = "Authorization: Bearer %s"\nheader = "Accept: application/vnd.github.raw"\n' "$GH_TOKEN" \
-  | curl --config - --fail --silent --show-error --location \
-      "https://api.github.com/repos/Silentzx2/ForMesh3D-mcp/contents/scripts/install.sh?ref=${FORMESH3D_MCP_REF}" \
-  | bash
-unset GH_TOKEN
+curl -fsSL https://raw.githubusercontent.com/Silentzx2/ForMesh3D-mcp/main/install.sh | bash
 ```
 
-`gh auth token` requires the GitHub CLI to be authenticated and the token to have repository Contents: read permission. Alternatively, export `GH_TOKEN` from your approved secret manager. Never paste the token into a shared config or commit it.
-
-After the repository is public, the no-auth installer command is:
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/Silentzx2/ForMesh3D-mcp/main/scripts/install.sh | bash
-```
-
-The raw installer source is available at [`scripts/install.sh`](scripts/install.sh). Override `FORMESH3D_MCP_REF` to install another branch (for example `dev`) or a full tag ref (for example `refs/tags/v0.1.0`). After installation, `formesh3d-mcp` is available as a local CLI command.
-
-### Manual install / development
+**Repository visibility:** the GitHub repository is currently private. This unauthenticated command will work after the repository is made public. No GitHub token or login prompt is built into the installer. Until then, install from an authenticated local checkout:
 
 ```bash
 git clone https://github.com/Silentzx2/ForMesh3D-mcp.git
 cd ForMesh3D-mcp
-uv sync --locked
-uv tool install --force --python 3.11 .
+uv tool install --python 3.11 --with 'Nuitka>=4.4,<5' .
+fm3d --setup
 ```
 
-## Configure
+The installer installs `uv`, installs the bridge and Nuitka, then starts the animated setup wizard. It does not install CUDA, PyTorch, model weights, or any ForMesh3D backend components.
 
-The bridge reads configuration only from environment variables supplied by the MCP host. It does not search for `.env` files and does not persist the token.
+## Setup and CLI
 
-| Variable | Required | Default | Purpose |
-|---|---:|---:|---|
-| `FORMESH_MCP_URL` | Yes | — | Full remote Streamable HTTP endpoint, usually `https://your-host/mcp`. |
-| `FORMESH_MCP_TOKEN` | Yes | — | Personal ForMesh3D MCP bearer token (minimum 32 characters). |
-| `FORMESH_MCP_CONNECT_TIMEOUT` | No | `30` | Connect, write and pool timeout in seconds. |
-| `FORMESH_MCP_READ_TIMEOUT` | No | `300` | Remote response/read timeout in seconds. |
-| `FORMESH_MCP_TOOL_CACHE_TTL` | No | `30` | Remote catalog cache lifetime in seconds. |
-| `FORMESH_MCP_MAX_CONCURRENT_CALLS` | No | `8` | Maximum simultaneous remote tool calls. |
-| `FORMESH_MCP_MAX_ARGUMENT_BYTES` | No | `4194304` | Local JSON argument size limit. |
-| `FORMESH_MCP_MAX_RESULT_BYTES` | No | `20971520` | Local JSON result size limit. |
-| `FORMESH_MCP_LOG_LEVEL` | No | `WARNING` | `CRITICAL`, `ERROR`, `WARNING`, `INFO` or `DEBUG`. Logs go to stderr. |
+The public CLI has five management options: `--help`, `--version`, `--setup`, `--endpoint URL`, and `--token`.
 
-HTTPS is required for non-loopback endpoints. Plain HTTP is accepted only for `localhost` or a loopback IP during local development. The token is sent only in the HTTP `Authorization` header. Never use the internal ForMesh3D `P3D_API_KEY` here; it belongs to the backend and is not accepted by this package.
+| Command | Purpose |
+|---|---|
+| `fm3d --help` | Show CLI help |
+| `fm3d --version` | Show installed version |
+| `fm3d --setup` | First-time setup or full reconfiguration wizard |
+| `fm3d --endpoint https://host/mcp` | Validate and change the remote endpoint |
+| `fm3d --token` | Rotate the personal MCP token using hidden terminal input |
 
-## MCP host setup
+`formesh3d` is the long command alias for `fm3d`. With no management option, the CLI starts the local MCP server over STDIO:
 
-Use the installed `formesh3d-mcp` executable as the local command. All client examples below use placeholder values; insert your endpoint and token into a local, uncommitted configuration file or have your host inject them from its environment.
+```bash
+fm3d
+# or
+formesh3d
+```
+
+Setup asks for the full Streamable HTTP endpoint (normally ending in `/mcp`) and the personal ForMesh3D MCP token. It validates the remote MCP handshake and reads the tool catalog before saving anything.
+
+### Credential storage
+
+- Endpoint URL: stored in the per-user `config.json` with owner-only file permissions.
+- Personal MCP bearer token: stored in the operating system credential store, not in a config file.
+- Supported secure stores: macOS Keychain, Windows Credential Manager, and Linux Secret Service/GNOME Keyring or KWallet.
+- There is no plaintext fallback. On Linux, unlock or configure a Secret Service/KWallet provider before running setup.
+- The package never requests or stores the backend-internal `P3D_API_KEY`.
+
+The optional runtime environment variables `FORMESH_MCP_URL` and `FORMESH_MCP_TOKEN` override the stored endpoint and token for advanced deployments. Optional tuning variables are documented in [configuration](docs/configuration.md).
+
+## Native CLI build
+
+During setup, the CLI attempts a same-machine Nuitka standalone build and installs `fm3d`/`formesh3d` launchers that point to the compiled executable. A C compiler (GCC or Clang) is required. If compilation is unavailable or fails, the normal Python launcher stays installed and the bridge remains usable.
+
+The compiled executable reduces Python launcher/import overhead; remote MCP calls still depend on network latency and the ForMesh3D server. No remote-operation speedup is claimed without an end-to-end benchmark.
+
+## MCP client configuration
+
+Use the `fm3d` command as a local STDIO MCP server. Setup stores the credentials securely on the same user account, so client configuration does not contain the bearer token.
 
 ### Cursor
 
-Add this server to `~/.cursor/mcp.json` (all projects) or `.cursor/mcp.json` (current project):
+Add to `~/.cursor/mcp.json`:
 
 ```json
 {
   "mcpServers": {
     "formesh3d": {
-      "command": "formesh3d-mcp",
-      "env": {
-        "FORMESH_MCP_URL": "https://YOUR_FORMESH3D_HOST/mcp",
-        "FORMESH_MCP_TOKEN": "YOUR_PERSONAL_MCP_TOKEN"
-      }
+      "command": "fm3d"
     }
   }
 }
@@ -104,66 +101,43 @@ Add this server to `~/.cursor/mcp.json` (all projects) or `.cursor/mcp.json` (cu
 
 ### Claude Code
 
-Claude Code can register the command as a local STDIO server. Provide the two environment variables through its supported MCP environment configuration and keep credentials out of project-shared files:
-
 ```bash
-claude mcp add --transport stdio --scope user formesh3d -- formesh3d-mcp
+claude mcp add --transport stdio --scope user formesh3d -- fm3d
 ```
-
-Then configure `FORMESH_MCP_URL` and `FORMESH_MCP_TOKEN` in the user-level environment used by Claude Code before it launches MCP processes. See the [Claude Code MCP documentation](https://code.claude.com/docs/en/mcp) for current configuration and process-environment behavior.
 
 ### VS Code / GitHub Copilot
 
-For the native Copilot harness, use `~/.copilot/mcp-config.json` (or `$COPILOT_HOME/mcp-config.json`) or a workspace-root `.mcp.json`:
+Add to the supported MCP configuration file:
 
 ```json
 {
-  "mcpServers": {
+  "servers": {
     "formesh3d": {
       "type": "stdio",
-      "command": "formesh3d-mcp",
-      "args": [],
-      "env": {
-        "FORMESH_MCP_URL": "${FORMESH_MCP_URL}",
-        "FORMESH_MCP_TOKEN": "${FORMESH_MCP_TOKEN}"
-      },
-      "tools": ["*"]
+      "command": "fm3d",
+      "args": []
     }
   }
 }
 ```
 
-Provide those variables in the environment of the host running the MCP process. Do not use the deprecated editor-managed `servers` format for a new Copilot configuration. See the [VS Code MCP configuration reference](https://code.visualstudio.com/docs/agents/reference/mcp-configuration).
-
-### Generic STDIO host
-
-A compatible MCP host needs to launch `formesh3d-mcp` as a child process and provide the two required environment variables. STDOUT is reserved for MCP protocol frames; diagnostics are written to STDERR.
+MCP client configuration formats can change. Confirm the current format in the [VS Code MCP configuration reference](https://code.visualstudio.com/docs/agents/reference/mcp-configuration) or the [Claude Code MCP documentation](https://code.claude.com/docs/en/mcp).
 
 ## Runtime behavior and safety
 
-- One reusable remote `mcp.Client` session and HTTP connection pool per local process.
-- Dynamic `tools/list` discovery, remote pagination, a bounded in-memory cache and local pagination.
-- Tool fields are forwarded only if the local SDK can represent them. Unsupported schema/result fields fail visibly rather than being silently discarded.
-- The SDK negotiates the remote protocol. Older 2025-era tool results that omit `resultType` are normalized to `complete` for the current SDK.
-- Tool result blocks and structured content are forwarded as protocol objects, not flattened into a text string.
-- Concurrent calls are bounded. Payload limits are enforced locally.
-- The bridge never automatically replays a tool call after an ambiguous failure. Check the ForMesh3D job/workspace before retrying a call whose outcome may be unknown.
-- No local database, web server, model weights, CUDA, PyTorch, scheduler or workspace-file access.
-- The bridge does not implement tools, resources or prompts that the remote service does not expose.
-
-## CLI
-
-```bash
-formesh3d-mcp --version
-formesh3d-mcp --help
-```
-
-The process runs until the MCP host closes STDIO or sends a shutdown signal. There is no local HTTP listener.
+- One reusable remote MCP session and HTTP connection pool per local process.
+- Dynamic `tools/list` discovery, remote pagination and a bounded in-memory catalog cache.
+- Remote tool schemas, metadata and structured result content are forwarded without a hand-maintained duplicate catalog.
+- Concurrent calls are bounded; payload limits are enforced locally.
+- No automatic replay of a tool call after an ambiguous timeout or disconnect. Check the ForMesh3D job/workspace before retrying a call whose outcome may be unknown.
+- HTTPS is required for non-loopback endpoints. Plain HTTP is accepted only for local development.
+- STDOUT is reserved for MCP protocol traffic during bridge operation; diagnostics go to STDERR.
+- No local HTTP server, database, scheduler, model weights, CUDA or PyTorch.
 
 ## Development
 
 ```bash
-uv sync --locked
+uv sync --all-groups
 uv run pytest
 uv run ruff check .
 uv run ruff format --check .
@@ -171,12 +145,12 @@ uv run pyright
 uv build --no-sources
 ```
 
-See [architecture](docs/architecture.md), [configuration/security](docs/configuration.md), [development](docs/development.md) and [troubleshooting](docs/troubleshooting.md). The full implementation plan is retained verbatim in [`docs/TASKS.md`](docs/TASKS.md).
+See [architecture](docs/architecture.md), [configuration and security](docs/configuration.md), [development](docs/development.md), and [troubleshooting](docs/troubleshooting.md). The original implementation plan is retained in [TASKS.md](docs/TASKS.md), with later implementation decisions appended separately.
 
 ## Distribution status
 
-This repository contains the source package and GitHub Actions CI. A PyPI release / `uvx --from formesh3d-mcp formesh3d-mcp` command is **not published yet**. Verify distribution-name availability and configure trusted publishing before creating a public PyPI release. Until then, use the installer or install from a Git checkout.
+No PyPI release is published yet. Before publishing, verify distribution-name ownership, create a protected release tag, and configure PyPI Trusted Publishing. Keep this GitHub repository private until the stable public release is ready.
 
 ## License
 
-MIT. See [`LICENSE`](LICENSE).
+MIT. See [LICENSE](LICENSE).

@@ -1,23 +1,61 @@
 # Configuration and security
 
-All configuration is supplied by the MCP host as process environment variables. The package does not read arbitrary .env files and does not persist credentials.
+## First-time setup
 
-| Variable | Required | Default |
-|---|---:|---:|
-| FORMESH_MCP_URL | Yes | — |
-| FORMESH_MCP_TOKEN | Yes | — |
-| FORMESH_MCP_CONNECT_TIMEOUT | No | 30 seconds |
-| FORMESH_MCP_READ_TIMEOUT | No | 300 seconds |
-| FORMESH_MCP_TOOL_CACHE_TTL | No | 30 seconds |
-| FORMESH_MCP_MAX_CONCURRENT_CALLS | No | 8 |
-| FORMESH_MCP_MAX_ARGUMENT_BYTES | No | 4 MiB |
-| FORMESH_MCP_MAX_RESULT_BYTES | No | 20 MiB |
-| FORMESH_MCP_LOG_LEVEL | No | WARNING |
+Run `fm3d --setup`. The wizard validates the remote MCP endpoint, verifies the personal bearer token by initializing an MCP session and listing tools, then stores the endpoint and token separately.
 
-FORMESH_MCP_URL must include the remote MCP path, normally /mcp. HTTPS is required for non-loopback hosts; plain HTTP is accepted only for localhost/loopback development. URL credentials, query parameters and fragments are rejected.
+- Endpoint: `config.json` in the per-user ForMesh3D config directory.
+- Token: operating-system keyring only.
+- No token is written to project files, shell history, MCP client JSON, or logs.
+- No plaintext fallback is enabled.
 
-FORMESH_MCP_TOKEN is a ForMesh3D personal MCP token (minimum 32 characters). It is sent only as an Authorization Bearer header. Never configure the backend-internal P3D_API_KEY as the remote token.
+Platform stores supported by Python Keyring:
 
-The bridge does not forward Authorization across cross-origin redirects. TLS verification stays enabled. The token is excluded from configuration representations and never included in error messages. Do not put secrets in shared project configuration or commit them.
+| Platform | Secure store |
+|---|---|
+| macOS | Keychain |
+| Windows | Credential Manager |
+| Linux | Secret Service (GNOME Keyring) or KWallet |
 
-The package itself has no local authentication server, token database, user system or token management UI.
+On headless Linux, a Secret Service session and unlocked keyring are required. The bridge fails closed when no supported keyring backend is available.
+
+## Change settings
+
+```bash
+fm3d --setup
+fm3d --endpoint https://your-server.example/mcp
+fm3d --token
+```
+
+`--setup` is also the reconfiguration option. `--endpoint` probes the new endpoint using the current key before saving it. `--token` verifies the new key against the saved endpoint before replacing the current keyring entry.
+
+## Environment overrides
+
+Environment variables may override stored settings for managed deployments. They are read from the process environment only; the bridge does not search `.env` files. When `FORMESH_MCP_URL` is set, the local `config.json` file is not read.
+
+| Name | Default | Constraints |
+|---|---:|---|
+| `FORMESH_MCP_URL` | saved endpoint | Absolute HTTP(S) URL with MCP path (normally `/mcp`); no credentials, query or fragment. |
+| `FORMESH_MCP_TOKEN` | saved OS-keyring token | Personal token, at least 32 characters with no whitespace or control characters. |
+| `FORMESH_MCP_CONNECT_TIMEOUT` | `30` seconds | `(0, 300]` |
+| `FORMESH_MCP_READ_TIMEOUT` | `300` seconds | `(0, 3600]` |
+| `FORMESH_MCP_TOOL_CACHE_TTL` | `30` seconds | `(0, 3600]` |
+| `FORMESH_MCP_MAX_CONCURRENT_CALLS` | `8` | `1..128` |
+| `FORMESH_MCP_MAX_ARGUMENT_BYTES` | `4194304` (4 MiB) | `1..67108864` (matches ForMesh3D's 2 MiB Base64 image upload / 4 MiB body cap) |
+| `FORMESH_MCP_MAX_RESULT_BYTES` | `33554432` (32 MiB) | `1..134217728` (accommodates ForMesh3D's 10 MiB `download_asset` Base64 + structured result) |
+| `FORMESH_MCP_MAX_SSE_EVENT_SIZE` | `FORMESH_MCP_MAX_RESULT_BYTES` (32 MiB) | `1..134217728` (overrides MCP SDK's 1 MiB SSE event cap for thumbnails/downloads) |
+| `FORMESH_MCP_LOG_LEVEL` | `WARNING` | `CRITICAL`, `ERROR`, `WARNING`, `INFO`, `DEBUG` |
+
+HTTPS is required for non-loopback endpoints. Plain HTTP is accepted only for localhost or loopback IP addresses during local development. The token is sent only in the HTTP `Authorization: Bearer` header, and HTTP redirects are restricted to same-origin via the MCP SDK (`follow_redirects=False` on `httpx2.AsyncClient`). Never use the backend-internal `P3D_API_KEY` here.
+
+## Local file permissions
+
+The configuration directory is created with owner-only permissions where supported. `config.json` is written atomically with mode `0600` on POSIX systems. The token is not written to this file at all; it is stored by the operating system credential manager.
+
+## Installer
+
+The repository is private during development. The root `install.sh` uses unauthenticated HTTPS archive downloads and is intended to work after the repository becomes public. It does not implement a GitHub login flow or ask for a GitHub token.
+
+## Operational notes
+
+An MCP client cancellation does not necessarily cancel a remote GPU job. Use the ForMesh3D job/workspace controls to inspect or cancel backend work. Do not automatically retry a tool call after a timeout or disconnect when the remote operation may already have started.

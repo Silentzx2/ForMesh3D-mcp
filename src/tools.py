@@ -9,7 +9,7 @@ from typing import Any, cast
 
 from mcp.types import ListToolsResult, Tool
 
-from formesh3d_mcp.errors import RemoteCatalogError
+from errors import RemoteCatalogError
 
 logger = logging.getLogger(__name__)
 _MAX_REMOTE_PAGES = 100
@@ -17,17 +17,23 @@ _MAX_REMOTE_TOOLS = 10_000
 _LOCAL_PAGE_SIZE = 100
 
 
-def _wire_payload(model: Any) -> dict[str, Any]:
+def dump_wire_payload(
+    model: Any,
+    *,
+    error_cls: type[Exception] = RemoteCatalogError,
+    label: str = "tool",
+) -> dict[str, Any]:
+    """Serialize a typed MCP protocol model to its JSON wire dictionary."""
     if not hasattr(model, "model_dump"):
-        raise RemoteCatalogError("Remote MCP returned a tool that is not a typed protocol object")
+        raise error_cls(f"Remote MCP returned a {label} that is not a typed protocol object")
     raw_payload: Any = model.model_dump(mode="json", by_alias=True, exclude_none=True)
     if not isinstance(raw_payload, dict):
-        raise RemoteCatalogError("Remote MCP returned a malformed tool definition")
-    payload = cast(dict[str, Any], raw_payload)
-    return payload
+        raise error_cls(f"Remote MCP returned a malformed {label}")
+    return cast(dict[str, Any], raw_payload)
 
 
-def _known_wire_keys(model_type: Any) -> set[str]:
+def known_wire_keys(model_type: Any) -> set[str]:
+    """Collect accepted field names and JSON aliases for a Pydantic protocol model."""
     keys: set[str] = set()
     fields: dict[str, Any] = model_type.model_fields
     for name, field_info in fields.items():
@@ -40,8 +46,8 @@ def _known_wire_keys(model_type: Any) -> set[str]:
 
 
 def _normalize_tool(remote_tool: Any) -> Tool:
-    payload = _wire_payload(remote_tool)
-    unknown_keys = set(payload) - _known_wire_keys(Tool)
+    payload = dump_wire_payload(remote_tool, error_cls=RemoteCatalogError, label="tool definition")
+    unknown_keys = set(payload) - known_wire_keys(Tool)
     if unknown_keys:
         names = ", ".join(sorted(str(key) for key in unknown_keys)[:5])
         raise RemoteCatalogError(
@@ -72,8 +78,20 @@ class RemoteToolRegistry:
         self._loaded = False
         self._lock = asyncio.Lock()
 
-    async def refresh(self) -> None:
+    def _is_fresh(self) -> bool:
+        return self._loaded and (time.monotonic() - self._loaded_at) < self._cache_ttl
+
+    async def refresh(
+        self,
+        *,
+        force: bool = True,
+        min_loaded_at: float | None = None,
+    ) -> None:
         async with self._lock:
+            if not force and self._is_fresh():
+                return
+            if min_loaded_at is not None and self._loaded and self._loaded_at > min_loaded_at:
+                return
             tools: list[Tool] = []
             names: set[str] = set()
             cursor: str | None = None
@@ -105,8 +123,8 @@ class RemoteToolRegistry:
             logger.info("Loaded %d remote ForMesh3D tools", len(tools))
 
     async def _ensure_fresh(self) -> None:
-        if not self._loaded or time.monotonic() - self._loaded_at >= self._cache_ttl:
-            await self.refresh()
+        if not self._is_fresh():
+            await self.refresh(force=False)
 
     async def list_page(self, cursor: str | None) -> ListToolsResult:
         await self._ensure_fresh()
@@ -122,9 +140,10 @@ class RemoteToolRegistry:
 
     async def resolve(self, name: str) -> Tool | None:
         await self._ensure_fresh()
+        loaded_at = self._loaded_at
         tool = self._by_name.get(name)
         if tool is None:
             # A newly added remote tool may have appeared after the last local list.
-            await self.refresh()
+            await self.refresh(force=True, min_loaded_at=loaded_at)
             tool = self._by_name.get(name)
         return tool

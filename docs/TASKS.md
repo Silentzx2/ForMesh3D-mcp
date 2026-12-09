@@ -745,3 +745,15 @@ The implementation agent must re-check these official sources before coding beca
 ---
 
 **Implementation instruction:** Start with Phase 0. Do not begin coding the proxy until the existing ForMesh3D MCP endpoint, authentication, tool catalog, and actual protocol behavior have been inspected and recorded.
+
+---
+
+## User-approved implementation decisions (2026-12-08)
+
+These decisions supersede conflicting implementation suggestions above for the v1 client/CLI experience, while preserving the original planning notes verbatim:
+
+- Keep Python source modules directly under `src/`; do not create `src/formesh3d_mcp/`.
+- Install from a root-level `install.sh`. The one-line unauthenticated `curl` installer is for the public release; no custom GitHub token/login flow is included. Keep repository visibility private until the owner publishes it.
+- The interactive setup wizard accepts the remote MCP endpoint and personal bearer token, probes the MCP handshake and tool catalog, stores the endpoint in per-user config, and stores the token in the operating system keyring only. No plaintext fallback is allowed.
+- Public CLI names are `fm3d` and `formesh3d`. Five management options: `--help`, `--version`, `--setup` (also used for reconfiguration), `--endpoint URL`, and `--token`. Running without a management option starts the STDIO bridge.
+- Setup attempts a same-machine Nuitka standalone build and installs the compiled launcher aliases when a C compiler is available. The Python launcher remains the supported fallback if native compilation fails. No latency improvement claim is allowed without separate startup and end-to-end benchmarks.

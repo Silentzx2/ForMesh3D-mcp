@@ -1,15 +1,18 @@
 # Security policy
 
-## Reporting
+## Reporting a vulnerability
 
-Please report security issues privately to the repository owner rather than opening a public issue with exploit details.
+Do not open a public issue containing credentials, private endpoint details or an exploitable proof of concept. Contact the repository owner privately through GitHub's repository security reporting feature where available.
 
-## Credential handling
+## Security boundaries
 
-The bridge accepts only the ForMesh3D personal MCP Bearer token through FORMESH_MCP_TOKEN. It does not request or forward backend-internal credentials. The token is excluded from dataclass representations and technical exceptions are reduced to safe error categories.
+- The endpoint URL is saved in per-user `config.json` with owner-only permissions (`0600` on POSIX); the personal bearer token is stored only in the operating system keyring (macOS Keychain, Windows Credential Manager, or Linux Secret Service/KWallet) with no plaintext fallback. Optional `FORMESH_MCP_URL` and `FORMESH_MCP_TOKEN` environment variables override stored values for managed deployments.
+- The endpoint must use HTTPS unless it is a loopback development address.
+- The bearer token is sent only in the `Authorization: Bearer` header, is never logged or written to `config.json`, and is never forwarded across cross-origin redirects (`follow_redirects=False` on `httpx2.AsyncClient` so the MCP SDK enforces same-origin redirects).
+- The bridge never requests, stores, or forwards the backend-internal `P3D_API_KEY`.
+- The bridge does not accept caller-controlled URLs, perform arbitrary HTTP requests, access the local filesystem for remote operations, or execute shell commands based on remote data.
+- Remote tool metadata and results are treated as untrusted protocol data.
+- Tool calls are never automatically replayed after ambiguous transport failures.
+- The local process enforces bounded concurrency, catalog pagination, SSE event sizes, and JSON payload sizes.
 
-Use HTTPS for remote endpoints. Plain HTTP is accepted only for loopback development. Do not disable TLS verification or place credentials in URLs, query parameters, logs, shared examples or version control.
-
-## Request safety
-
-The bridge applies bounded connection/read timeouts, a bounded tool catalog, a bounded local call concurrency limit, and configurable JSON argument/result limits. It never automatically retries a tool call after an uncertain disconnect/timeout. A remote operation may already have been accepted; check its ForMesh3D job/workspace before retrying.
+The remote ForMesh3D server remains responsible for authentication, authorization, workspace access and backend-side validation.

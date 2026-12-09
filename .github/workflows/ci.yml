@@ -19,6 +19,7 @@ jobs:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.head_ref || github.ref }}
           fetch-depth: 0
 
       - name: Install uv
@@ -35,7 +36,7 @@ jobs:
           uv build --no-sources
 
       - name: Upload resolved lockfile for matrix jobs
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@v4
         with:
           name: uv-lock
           path: uv.lock
@@ -106,4 +107,49 @@ jobs:
         run: |
           wheel="$(find dist -maxdepth 1 -name '*.whl' -print -quit)"
           test -n "$wheel"
-          uv tool run --python ${{ matrix.python-version }} --from "$wheel" formesh3d-mcp --version
+          uv tool run --python ${{ matrix.python-version }} --from "$wheel" fm3d --version
+          uv tool run --python ${{ matrix.python-version }} --from "$wheel" formesh3d --version
+
+  native-cli:
+    name: Native CLI standalone smoke test
+    needs: lock
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.12"
+          enable-cache: true
+          cache-dependency-glob: pyproject.toml
+
+      - name: Download resolved lockfile
+        uses: actions/download-artifact@v8
+        with:
+          name: uv-lock
+          path: .
+
+      - name: Install Python and locked dependencies
+        run: |
+          uv python install 3.11
+          uv sync --locked --all-groups --python 3.11
+
+      - name: Compile standalone CLI with Nuitka
+        run: |
+          uv run --with 'Nuitka>=4.4,<5' python -m nuitka \
+            --mode=standalone \
+            --output-dir=build/native \
+            --output-filename=fm3d \
+            --include-package=keyring.backends \
+            --include-package=secretstorage \
+            --include-distribution-metadata=keyring \
+            --include-distribution-metadata=mcp \
+            --include-distribution-metadata=httpx2 \
+            --include-distribution-metadata=secretstorage \
+            src/entry.py
+          executable="$(find build/native -type f -name fm3d -perm -u+x -print -quit)"
+          test -n "$executable"
+          "$executable" --version
+          "$executable" --help

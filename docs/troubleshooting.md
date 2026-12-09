@@ -1,21 +1,29 @@
 # Troubleshooting
 
-## Missing configuration
+## Setup cannot access the keyring
 
-Set both FORMESH_MCP_URL and FORMESH_MCP_TOKEN in the MCP host's process environment. The token must be at least 32 characters. The endpoint should include /mcp.
+The setup wizard requires a supported OS credential manager. Unlock GNOME Keyring/Secret Service or KWallet on Linux, use macOS Keychain on macOS, or Windows Credential Manager on Windows. The package deliberately does not store the bearer token as plaintext when a keyring is unavailable.
 
-## Authentication or connection failure
+## Endpoint validation fails
 
-Check that the remote endpoint is reachable over HTTPS and that the token is current. The server's header MCP manager rotates the personal token; after rotation, update the local MCP host environment. The bridge deliberately does not print credentials or raw transport error text.
+Use the full Streamable HTTP URL, normally `https://your-server.example/mcp`. URL query strings, fragments, embedded credentials and non-loopback plain HTTP are rejected. Run `fm3d --endpoint https://host/mcp` to probe and change the endpoint without rotating the token.
 
-## Tool list is empty or stale
+## Authentication fails or returns HTTP 404
 
-The bridge queries the remote tool catalog during startup and caches it for 30 seconds by default. Restart the local server or wait for the cache to expire after changing the remote tool catalog.
+ForMesh3D's remote `/mcp` listener intentionally returns **HTTP 404** when the Bearer token is missing, invalid, or rotated, or when `FORMESH_MCP_ENABLED=false` on the server. Verify the URL ends in `/mcp`, confirm MCP is enabled in the ForMesh3D header card, and run `fm3d --token` to enter and verify a replacement personal MCP bearer token. The wizard hides the token while typing. Use the personal ForMesh3D MCP token, not the server-internal `P3D_API_KEY`.
 
-## A call reports that its execution status may be unknown
+## The bridge exits before STDIO startup
 
-The network can fail after the remote server accepted a mutating call. The bridge does not replay tool calls automatically. Check the corresponding job/workspace in ForMesh3D before retrying.
+Run `fm3d --setup` to verify the saved endpoint and token. A successful setup performs MCP initialization and remote `tools/list` discovery. Environment variables `FORMESH_MCP_URL` and `FORMESH_MCP_TOKEN`, when set, override saved values.
 
-## Install fails for this repository
+## Native compilation is skipped
 
-The repository is private by default. Use a GitHub token with repository Contents: read permission as GH_TOKEN when running the authenticated installer command in the README. Making the repository public is a separate visibility decision.
+Install GCC or Clang and rerun `fm3d --setup`. The standalone build is an optimization; the Python launcher remains usable if the native compiler is unavailable or Nuitka fails to build the current environment.
+
+## A remote tool call times out
+
+The remote operation may already have been accepted. Check the ForMesh3D job/workspace before retrying. The bridge does not automatically replay uncertain tool calls.
+
+## MCP client cannot find the command
+
+Verify that the uv tool bin directory is on the MCP host's `PATH`, usually `~/.local/bin`. Use the absolute path to the compiled executable shown at the end of setup when the client has a restricted environment.
