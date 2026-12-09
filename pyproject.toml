@@ -1,6 +1,6 @@
 [project]
 name = "formesh3d-mcp"
-version = "0.1.0"
+version = "1.0.0"
 description = "Fast local STDIO bridge for the ForMesh3D remote MCP server"
 readme = "README.md"
 requires-python = ">=3.11"

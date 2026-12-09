@@ -43,19 +43,33 @@ uv tool install --python 3.11 --with 'Nuitka>=4.4,<5' .
 fm3d --setup
 ```
 
-The installer installs `uv`, installs the bridge and Nuitka, then starts the animated setup wizard. It does not install CUDA, PyTorch, model weights, or any ForMesh3D backend components.
+The installer installs `uv`, then installs the bridge and Nuitka, and finally starts the setup wizard. It does not install CUDA, PyTorch, model weights, or any ForMesh3D backend components. Re-run it to update:
+
+```bash
+bash install.sh            # install (or update) and run setup
+bash install.sh update     # update an existing install
+bash install.sh reinstall  # force a clean rebuild
+bash install.sh rm         # remove everything, including settings and token
+```
 
 ## Setup and CLI
 
-The public CLI has five management options: `--help`, `--version`, `--setup`, `--endpoint URL`, and `--token`.
+The public CLI has management options: `--help`, `--version`, `--setup`, `--endpoint URL`, `--token [TOKEN]`, `--agent NAME`, `--status`, `--update`, `--reinstall`, `--uninstall`, `--install-skills`.
 
 | Command | Purpose |
 |---|---|
 | `fm3d --help` | Show CLI help |
 | `fm3d --version` | Show installed version |
 | `fm3d --setup` | First-time setup or full reconfiguration wizard |
-| `fm3d --endpoint https://host/mcp` | Validate and change the remote endpoint |
-| `fm3d --token` | Rotate the personal MCP token using hidden terminal input |
+| `fm3d --setup --endpoint URL --agent NAME` | Non-interactive setup + register agent |
+| `fm3d --setup --endpoint URL --token TOKEN --agent NAME` | Fully non-interactive setup |
+| `fm3d --endpoint URL --token TOKEN` | Update endpoint + token |
+| `fm3d --status` | JSON status (configured, endpoint, token_source, version) |
+| `fm3d --agent NAME` | Register bridge in MCP client config |
+| `fm3d --install-skills --agent NAME` | Install skills & slash commands |
+| `fm3d --update` | Fetch the latest source from git and rebuild |
+| `fm3d --reinstall` | Rebuild from the current source tree |
+| `fm3d --uninstall` | Remove fm3d, saved settings, source checkout and token |
 
 `formesh3d` is the long command alias for `fm3d`. With no management option, the CLI starts the local MCP server over STDIO:
 
@@ -65,14 +79,67 @@ fm3d
 formesh3d
 ```
 
-Setup asks for the full Streamable HTTP endpoint (normally ending in `/mcp`) and the personal ForMesh3D MCP token. It validates the remote MCP handshake and reads the tool catalog before saving anything.
+### Agent-First Setup (AI Agents)
+
+ForMesh3D MCP is designed for AI agents (OpenCode, Claude Code, Cursor, Antigravity, Windsurf, Gemini CLI, Claude Desktop) to configure it without human interaction:
+
+```bash
+# 1. Install (one-line)
+curl -fsSL https://raw.githubusercontent.com/Silentzx2/ForMesh3D-mcp/main/install.sh | bash
+
+# 2. Configure + register agent (example: opencode)
+fm3d --setup --endpoint https://your-host/mcp --agent opencode
+
+# 3. If token_source is "none", the agent tells the human:
+#    "Add FORMESH_MCP_TOKEN=<token> to ~/.config/formesh3d/.env and restart your MCP client"
+
+# 4. Restart the MCP client, then verify
+fm3d --status
+```
+
+The installer prints a full command cheat sheet after installation so agents can immediately pick the right flags.
+
+### Supported Agents
+
+| Agent | Config File | Config Style |
+|---|---|---|
+| `opencode` | `~/.config/opencode/opencode.json` | `mcp.formesh3d` |
+| `claude` (Claude Code) | `~/.claude.json` | `mcpServers.formesh3d` |
+| `claude-desktop` | Platform-specific | `mcpServers.formesh3d` |
+| `cursor` | `~/.cursor/mcp.json` | `mcpServers.formesh3d` |
+| `antigravity` | `~/.gemini/config/mcp_config.json` | `mcpServers.formesh3d` |
+| `windsurf` | `~/.codeium/windsurf/mcp_config.json` | `mcpServers.formesh3d` |
+| `gemini` | `~/.gemini/settings.json` | `mcpServers.formesh3d` |
+
+All writers merge into existing JSON, keep a `.bak`, and write with owner-only permissions. **The token is never written to the client config** — `fm3d` reads it from the environment or `.env` file.
+
+### Credential Storage Resolution Order
+
+1. Process environment: `FORMESH_MCP_URL`, `FORMESH_MCP_TOKEN`
+2. Config file: `~/.config/formesh3d/.env` (owner-only, human-edited)
+3. OS keyring / `~/.config/formesh3d/token` (written by wizard)
+
+**Never ask the user for the token in chat.** The human pastes it into `<config dir>/.env`:
+```bash
+echo "FORMESH_MCP_TOKEN=<your-personal-token>" >> ~/.config/formesh3d/.env
+chmod 600 ~/.config/formesh3d/.env
+```
+
+### Skills & Slash Commands
+
+Run `fm3d --install-skills --agent NAME` to copy skills and slash commands into the agent's global directories. The repository includes:
+
+- `skills/formesh3d/SKILL.md` — agent-facing usage guide
+- `skills/formesh3d/commands/status.md` — `formesh3d-status` slash command
+- `skills/formesh3d/commands/setup.md` — `formesh3d-setup` slash command
+- `skills/formesh3d/commands/rotate-token.md` — `formesh3d-rotate-token` slash command
 
 ### Credential storage
 
 - Endpoint URL: stored in the per-user `config.json` with owner-only file permissions.
-- Personal MCP bearer token: stored in the operating system credential store, not in a config file.
+- Personal MCP bearer token: stored in the operating system credential store.
 - Supported secure stores: macOS Keychain, Windows Credential Manager, and Linux Secret Service/GNOME Keyring or KWallet.
-- There is no plaintext fallback. On Linux, unlock or configure a Secret Service/KWallet provider before running setup.
+- When no OS keyring is available (for example a headless Linux host), the wizard saves the token to a `token` file in the same owner-only config directory (`0600` on POSIX) so setup still completes. Remove that file or set `FORMESH_MCP_TOKEN` if you prefer not to keep it on disk.
 - The package never requests or stores the backend-internal `P3D_API_KEY`.
 
 The optional runtime environment variables `FORMESH_MCP_URL` and `FORMESH_MCP_TOKEN` override the stored endpoint and token for advanced deployments. Optional tuning variables are documented in [configuration](docs/configuration.md).

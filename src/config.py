@@ -132,6 +132,31 @@ def config_file() -> Path:
     return config_dir() / "config.json"
 
 
+def env_file() -> Path:
+    """Human-edited credential file; the wizard never writes it."""
+    return config_dir() / ".env"
+
+
+def stored_env(name: str) -> str:
+    """Read NAME from the config .env file, without the process environment."""
+    try:
+        lines = env_file().read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return ""
+    for line in lines:
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, _, value = line.partition("=")
+        if key.strip() == name:
+            return value.strip().strip('"').strip("'")
+    return ""
+
+
+def _env(name: str) -> str:
+    return os.getenv(name) or stored_env(name)
+
+
 def load_settings() -> dict[str, Any]:
     path = config_file()
     if not path.exists():
@@ -156,14 +181,18 @@ def load_settings() -> dict[str, Any]:
 
 def save_settings(endpoint: str) -> None:
     """Atomically persist non-secret settings with owner-only permissions."""
-    safe_endpoint = validate_endpoint(endpoint)
-    directory = config_dir()
+    payload = json.dumps({"version": 1, "endpoint": validate_endpoint(endpoint)}, indent=2) + "\n"
+    _write_private_file(config_file(), payload)
+
+
+def _write_private_file(path: Path, payload: str) -> None:
+    """Atomically write a file only the owner can read."""
+    directory = path.parent
     directory.mkdir(parents=True, exist_ok=True, mode=0o700)
     if os.name != "nt":
         directory.chmod(0o700)
 
-    payload = json.dumps({"version": 1, "endpoint": safe_endpoint}, indent=2) + "\n"
-    fd, temporary_name = tempfile.mkstemp(prefix=".config-", suffix=".tmp", dir=directory)
+    fd, temporary_name = tempfile.mkstemp(prefix=f".{path.name}-", suffix=".tmp", dir=directory)
     temporary_path = Path(temporary_name)
     try:
         if os.name != "nt":
@@ -172,12 +201,17 @@ def save_settings(endpoint: str) -> None:
             stream.write(payload)
             stream.flush()
             os.fsync(stream.fileno())
-        os.replace(temporary_path, config_file())
+        os.replace(temporary_path, path)
         if os.name != "nt":
-            config_file().chmod(0o600)
-    except Exception:
+            path.chmod(0o600)
+    except BaseException:
         temporary_path.unlink(missing_ok=True)
         raise
+
+
+def token_file() -> Path:
+    """Token file used only when no OS keyring is available."""
+    return config_dir() / "token"
 
 
 def _is_supported_keyring_backend(backend: Any) -> bool:
@@ -195,51 +229,70 @@ def _is_supported_keyring_backend(backend: Any) -> bool:
     )
 
 
-def _system_keyring() -> Any:
+def _system_keyring() -> Any | None:
     try:
         import keyring
-    except ImportError as exc:
-        raise ConfigurationError("OS keyring support is missing; reinstall ForMesh3D MCP") from exc
+    except ImportError:
+        return None
 
     backend = keyring.get_keyring()
-    if not _is_supported_keyring_backend(backend):
-        raise ConfigurationError(
-            "No supported OS keyring is available. Unlock your system keyring (GNOME/KWallet, "
-            "macOS Keychain, or Windows Credential Manager) and retry. "
-            "No plaintext fallback is used."
-        )
-    return keyring
+    return keyring if _is_supported_keyring_backend(backend) else None
+
+
+def keyring_available() -> bool:
+    """True when a supported OS keyring back-end is present."""
+    return _system_keyring() is not None
 
 
 def read_token() -> str | None:
+    keyring = _system_keyring()
+    if keyring is not None:
+        try:
+            value = keyring.get_password(_KEYRING_SERVICE, _KEYRING_USERNAME)
+            if value:
+                return validate_token(value)
+        except Exception:
+            # Backend exists but the service is unreachable/locked: use the token file instead.
+            pass
+    return _read_token_file()
+
+
+def _read_token_file() -> str | None:
     try:
-        value = _system_keyring().get_password(_KEYRING_SERVICE, _KEYRING_USERNAME)
-    except ConfigurationError:
-        raise
-    except Exception as exc:
-        raise ConfigurationError("Could not read the token from the OS keyring") from exc
+        value = token_file().read_text(encoding="utf-8").strip()
+    except FileNotFoundError:
+        return None
+    except OSError as exc:
+        raise ConfigurationError("Could not read the saved token file") from exc
     return validate_token(value) if value else None
 
 
 def write_token(value: str) -> None:
     token = validate_token(value)
+    keyring = _system_keyring()
+    if keyring is not None:
+        try:
+            keyring.set_password(_KEYRING_SERVICE, _KEYRING_USERNAME, token)
+            return
+        except Exception:
+            # Unreachable/locked keyring: fall through to the owner-only token file.
+            pass
     try:
-        _system_keyring().set_password(_KEYRING_SERVICE, _KEYRING_USERNAME, token)
-    except ConfigurationError:
-        raise
-    except Exception as exc:
-        raise ConfigurationError("Could not save the token to the OS keyring") from exc
+        _write_private_file(token_file(), token + "\n")
+    except OSError as exc:
+        raise ConfigurationError("Could not save the token to the config directory") from exc
 
 
 def delete_token() -> None:
+    token_file().unlink(missing_ok=True)
+    keyring = _system_keyring()
+    if keyring is None:
+        return
     try:
-        _system_keyring().delete_password(_KEYRING_SERVICE, _KEYRING_USERNAME)
-    except ConfigurationError:
-        raise
-    except Exception as exc:
-        # A missing token is harmless during rollback; other keyring failures are not.
-        if type(exc).__name__ not in {"PasswordDeleteError"}:
-            raise ConfigurationError("Could not remove the token from the OS keyring") from exc
+        keyring.delete_password(_KEYRING_SERVICE, _KEYRING_USERNAME)
+    except Exception:
+        # A missing entry or an unreachable keyring is harmless during rotation/rollback.
+        pass
 
 
 @dataclass(frozen=True, slots=True)
@@ -259,10 +312,10 @@ class BridgeConfig:
 
     @classmethod
     def from_env(cls) -> BridgeConfig:
-        remote_url = os.getenv("FORMESH_MCP_URL", "").strip()
+        remote_url = _env("FORMESH_MCP_URL").strip()
         if not remote_url:
             remote_url = load_settings().get("endpoint", "")
-        token = os.getenv("FORMESH_MCP_TOKEN") or read_token() or ""
+        token = _env("FORMESH_MCP_TOKEN") or read_token() or ""
         if not remote_url:
             raise ConfigurationError("No endpoint configured; run `fm3d --setup`")
         if not token:

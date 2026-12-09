@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import subprocess
 from pathlib import Path
 
 import pytest
 
+import config
 import main
 from config import ConfigurationError
 from errors import RemoteConnectionError
@@ -36,11 +38,10 @@ def test_endpoint_change_probes_before_persisting(monkeypatch: pytest.MonkeyPatc
 def test_token_change_probes_before_saving(monkeypatch: pytest.MonkeyPatch) -> None:
     saved: list[str] = []
     monkeypatch.setattr(main, "_endpoint_from_settings", lambda: "https://example.test/mcp")
-    monkeypatch.setattr(main, "_ask_token", lambda: "n" * 48)
     monkeypatch.setattr(main, "_probe", lambda *_args: 3)
     monkeypatch.setattr(main, "write_token", saved.append)
 
-    assert main.run_token(main.TerminalUI()) == 0
+    assert main.run_token(main.TerminalUI(), "n" * 48) == 0
     assert saved == ["n" * 48]
 
 
@@ -51,7 +52,10 @@ def test_management_flags_parse() -> None:
     assert parser.parse_args(["--endpoint", "https://example.test/mcp"]).endpoint == (
         "https://example.test/mcp"
     )
-    assert parser.parse_args(["--token"]).token is True
+    assert parser.parse_args(["--token"]).token == ""
+    assert parser.parse_args(["--token", "t" * 48]).token == "t" * 48
+    assert parser.parse_args(["--agent", "opencode"]).agent == "opencode"
+    assert parser.parse_args(["--status"]).status is True
 
 
 def test_legacy_subcommands_are_not_accepted() -> None:
@@ -88,6 +92,143 @@ def test_is_owned_launcher_recognizes_existing_native_binary(tmp_path: Path) -> 
 
     assert main._is_owned_launcher(link, native_root) is True
     assert main._is_owned_launcher(other, native_root) is False
+
+
+def test_save_credentials_rolls_back_on_interrupt(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    tokens: list[str | None] = [None]
+    deleted: list[bool] = []
+
+    def fake_write(value: str) -> None:
+        tokens[0] = value
+
+    def interrupted(_endpoint: str) -> None:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(main, "read_token", lambda: tokens[0])
+    monkeypatch.setattr(main, "write_token", fake_write)
+    monkeypatch.setattr(main, "save_settings", interrupted)
+    monkeypatch.setattr(config, "delete_token", lambda: deleted.append(True))
+
+    with pytest.raises(KeyboardInterrupt):
+        main._save_credentials("https://example.test/mcp", "t" * 40)
+
+    assert deleted == [True]
+    assert tokens[0] == "t" * 40  # written by us, then removed by the rollback
+
+
+def test_update_fetches_and_rebuilds_a_managed_checkout(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    managed = tmp_path / "data" / "source"
+    (managed / ".git").mkdir(parents=True)
+    calls: list[tuple[str, ...]] = []
+    monkeypatch.setattr(main, "data_dir", lambda: tmp_path / "data")
+    monkeypatch.setattr(
+        main,
+        "_git",
+        lambda *args: calls.append(args) or subprocess.CompletedProcess(args, 0, "", ""),
+    )
+    rebuilt: list[Path] = []
+    monkeypatch.setattr(main, "_rebuild", lambda source, ui: rebuilt.append(source) or 0)
+
+    assert main.run_update(main.TerminalUI()) == 0
+    assert rebuilt == [managed]
+    assert ("-C", str(managed), "fetch", "--depth", "1", "origin") in calls
+    assert ("-C", str(managed), "checkout", "-q", "--detach", "FETCH_HEAD") in calls
+
+
+def test_update_fast_forwards_a_user_checkout(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    checkout = tmp_path / "checkout"
+    (checkout / ".git").mkdir(parents=True)
+    calls: list[tuple[str, ...]] = []
+    monkeypatch.setattr(main, "data_dir", lambda: tmp_path / "data")
+    monkeypatch.setattr(main, "_installed_source", lambda: checkout)
+    monkeypatch.setattr(
+        main,
+        "_git",
+        lambda *args: calls.append(args) or subprocess.CompletedProcess(args, 0, "", ""),
+    )
+    monkeypatch.setattr(main, "_rebuild", lambda source, ui: 0)
+
+    assert main.run_update(main.TerminalUI()) == 0
+    assert calls == [("-C", str(checkout), "pull", "--ff-only")]
+
+
+def test_update_requires_a_managed_checkout(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(main, "data_dir", lambda: tmp_path / "data")
+    monkeypatch.setattr(main, "_installed_source", lambda: None)
+
+    with pytest.raises(ConfigurationError, match="No git source checkout"):
+        main.run_update(main.TerminalUI())
+
+
+def test_uninstall_removes_settings_and_launchers(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    config_path = tmp_path / "config"
+    data_path = tmp_path / "data"
+    bin_dir = tmp_path / "bin"
+    for path in (config_path, data_path, bin_dir):
+        path.mkdir()
+    (data_path / "source").mkdir()
+    (bin_dir / "fm3d").write_text("launcher", encoding="utf-8")
+    deleted: list[bool] = []
+
+    monkeypatch.setattr(main, "config_dir", lambda: config_path)
+    monkeypatch.setattr(main, "data_dir", lambda: data_path)
+    monkeypatch.setattr(main, "_uv_tool_bin", lambda: bin_dir)
+    monkeypatch.setattr(main, "delete_token", lambda: deleted.append(True))
+    monkeypatch.setattr(main.shutil, "which", lambda name: None)
+
+    assert main.run_uninstall(main.TerminalUI()) == 0
+    assert deleted == [True]
+    assert config_path.exists() is False
+    assert data_path.exists() is False
+    assert (bin_dir / "fm3d").exists() is False
+
+
+def test_register_agent_merges_existing_config(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import json
+
+    path = tmp_path / "opencode.json"
+    path.write_text('{"theme": "dark"}\n', encoding="utf-8")
+    monkeypatch.setattr(main, "_agent_config", lambda name: (path, "opencode"))
+
+    main.register_agent("opencode", main.TerminalUI())
+
+    data = json.loads(path.read_text(encoding="utf-8"))
+    assert data["theme"] == "dark"
+    assert data["mcp"]["formesh3d"]["command"] == ["fm3d"]
+    assert (tmp_path / "opencode.json.bak").is_file()
+
+
+def test_status_prints_json_without_the_token(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("FORMESH_MCP_URL", "https://example.test/mcp")
+    monkeypatch.setenv("FORMESH_MCP_TOKEN", "t" * 48)
+
+    assert main.run_status() == 0
+    output = capsys.readouterr().out
+    assert '"token_source": "env"' in output
+    assert "t" * 48 not in output
+
+
+def test_masked_input_falls_back_to_getpass_without_tty(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(main.sys.stdin, "isatty", lambda: False)
+    monkeypatch.setattr(main.getpass, "getpass", lambda prompt: "secret")
+
+    assert main._masked_input("Token: ") == "secret"
 
 
 def test_probe_preserves_safe_remote_connection_error(monkeypatch: pytest.MonkeyPatch) -> None:

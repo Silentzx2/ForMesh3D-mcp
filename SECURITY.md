@@ -6,7 +6,7 @@ Do not open a public issue containing credentials, private endpoint details or a
 
 ## Security boundaries
 
-- The endpoint URL is saved in per-user `config.json` with owner-only permissions (`0600` on POSIX); the personal bearer token is stored only in the operating system keyring (macOS Keychain, Windows Credential Manager, or Linux Secret Service/KWallet) with no plaintext fallback. Optional `FORMESH_MCP_URL` and `FORMESH_MCP_TOKEN` environment variables override stored values for managed deployments.
+- The endpoint URL is saved in per-user `config.json` with owner-only permissions (`0600` on POSIX); the personal bearer token is stored in the operating system keyring (macOS Keychain, Windows Credential Manager, or Linux Secret Service/KWallet). If no keyring backend is available, the token is written to a `token` file in the same owner-only config directory (`0600` on POSIX) instead. Optional `FORMESH_MCP_URL` and `FORMESH_MCP_TOKEN` environment variables override stored values for managed deployments.
 - The endpoint must use HTTPS unless it is a loopback development address.
 - The bearer token is sent only in the `Authorization: Bearer` header, is never logged or written to `config.json`, and is never forwarded across cross-origin redirects (`follow_redirects=False` on `httpx2.AsyncClient` so the MCP SDK enforces same-origin redirects).
 - The bridge never requests, stores, or forwards the backend-internal `P3D_API_KEY`.

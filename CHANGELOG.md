@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.0.0 — Installer lifecycle and keyring fallback
+
+- Added `fm3d --update`, `fm3d --reinstall`, and `fm3d --uninstall`; `install.sh` gained `install|update|reinstall|rm` modes with `rm` removing executables, source checkout, saved settings, and token.
+- Installer now keeps a persistent git clone at `~/.local/share/formesh3d/source` (fetch + checkout on re-run) instead of a temporary archive, installs from the local checkout when run inside one, and clears stale uv build cache so same-version edits are rebuilt.
+- Setup prompts are masked (`*` per character) and Ctrl+C during setup restores the terminal and rolls back a partially written endpoint/token.
+- Token storage falls back to an owner-only `0600` `token` file when no OS keyring is available (headless Linux), including when the keyring backend exists but its service is unreachable.
+- Centered, width-capped setup banner and a terminal clear before the wizard.
+- Installer installs `gnome-keyring` on Linux when passwordless `apt-get` is available.
+
 ## 0.1.0 — Production-ready STDIO bridge
 
 - Added a local STDIO MCP server (`fm3d` / `formesh3d`) that dynamically proxies all tools from the configured ForMesh3D Streamable HTTP `/mcp` endpoint.

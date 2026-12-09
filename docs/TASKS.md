@@ -757,3 +757,125 @@ These decisions supersede conflicting implementation suggestions above for the v
 - The interactive setup wizard accepts the remote MCP endpoint and personal bearer token, probes the MCP handshake and tool catalog, stores the endpoint in per-user config, and stores the token in the operating system keyring only. No plaintext fallback is allowed.
 - Public CLI names are `fm3d` and `formesh3d`. Five management options: `--help`, `--version`, `--setup` (also used for reconfiguration), `--endpoint URL`, and `--token`. Running without a management option starts the STDIO bridge.
 - Setup attempts a same-machine Nuitka standalone build and installs the compiled launcher aliases when a C compiler is available. The Python launcher remains the supported fallback if native compilation fails. No latency improvement claim is allowed without separate startup and end-to-end benchmarks.
+
+---
+
+## AI-agent-first setup plan (2026-12-09)
+
+This section supersedes the "user-approved implementation decisions (2026-12-08)" bullets that say "keyring only", "no plaintext fallback", and "five management options". Those decisions were correct for the original human-only wizard; the tool is now agent-first.
+
+### Goals
+
+- An AI agent (OpenCode, Claude Code, Cursor, Antigravity, Windsurf, Gemini CLI, Claude Desktop) can install and configure the bridge from a single curl command without a human typing into a wizard.
+- The setup wizard stays available for humans, but nothing agent-facing ever blocks on `input()`/`getpass()`.
+- The human only supplies the personal token, by pasting it into the bridge's owner-only `.env` file. The agent never asks for the token in chat and never echoes it.
+- Skills/slash-command markdown live in the repository root (`skills/`) and are copied into the selected agent's global skill/command directories during `--agent` setup.
+- Every install prints the full command cheat sheet so an agent can immediately pick the right flags.
+
+### Command surface
+
+| Command | Behaviour |
+|---|---|
+| `fm3d --status` | JSON: `configured`, `endpoint`, `token_source` (`env`/`file`/`keyring`/`none`), `version`. Never prints the token. |
+| `fm3d --setup --endpoint URL --token TOKEN --agent NAME` | Fully non-interactive: validate, probe, save, register the MCP client, install skills. |
+| `fm3d --setup --endpoint URL --agent NAME` | Saves the endpoint, registers the client, prints where to paste `FORMESH_MCP_TOKEN` into `<config>/ .env`; no token prompt. |
+| `fm3d --endpoint URL --token TOKEN` | Update endpoint+token without the wizard. |
+| `fm3d --agent NAME` | Register an already-configured bridge in an MCP client config (merged, `.bak` kept). |
+| `fm3d --install-skills [--agent NAME]` | Copy `skills/` into the agent's global skill/command directories. |
+| `fm3d --update` / `--reinstall` / `--uninstall` | Lifecycle from the installed CLI. |
+| `fm3d` | Start the STDIO bridge (agents' normal entry point). |
+
+### Token/endpoint resolution order
+
+1. Process environment (`FORMESH_MCP_URL`, `FORMESH_MCP_TOKEN`).
+2. `<config dir>/.env` (owner-only, written by the human, never by the wizard).
+3. OS keyring / `<config dir>/token` (written by the wizard).
+
+### Agent config targets
+
+| Agent | Config | Shape |
+|---|---|---|
+| `opencode` | `~/.config/opencode/opencode.json` | `mcp.formesh3d = {type: local, command: [fm3d], environment, enabled}` |
+| `claude` (Claude Code) | `~/.claude.json` | `mcpServers.formesh3d = {command, args, env}` |
+| `claude-desktop` | platform Claude config | `mcpServers.formesh3d` |
+| `cursor` | `~/.cursor/mcp.json` | `mcpServers.formesh3d` |
+| `antigravity` | `~/.gemini/config/mcp_config.json` | `mcpServers.formesh3d` |
+| `windsurf` | `~/.codeium/windsurf/mcp_config.json` | `mcpServers.formesh3d` |
+| `gemini` | `~/.gemini/settings.json` | `mcpServers.formesh3d` |
+
+All writers merge into the existing JSON, keep a `.bak`, and write with owner-only permissions. None of them put the token in the client config; `fm3d` reads it from the environment/`.env`/keyring.
+
+### Human-only steps
+
+1. Agent runs the curl/installer or `bash install.sh --agent NAME`.
+2. Agent runs `fm3d --setup --endpoint https://host/mcp --agent NAME`.
+3. If `--status` reports `token_source: none`, the agent tells the human: "Paste `FORMESH_MCP_TOKEN=<token>` into `~/.config/formesh3d/.env`, then restart your MCP client."
+4. Agent restarts the client and re-runs `fm3d --status`.
+
+### Skills
+
+- `skills/formesh3d/SKILL.md` documents the bridge tools and the non-interactive CLI.
+- `skills/formesh3d/commands/*.md` contains slash-command templates (health, setup, rotate-token guidance).
+- `install.sh` copies `skills/` to `<data dir>/skills` so the installed CLI can re-copy it; `fm3d --install-skills` copies from there into the selected agent's directories.
+- A later `system-prompt.md` can live in the same folder and be pasted into any agent's system prompt.
+
+### Acceptance checks
+
+- `fm3d --status` valid JSON, no secret, exit 0 configured or not.
+- `fm3d --setup --endpoint ... --agent opencode` in a non-TTY shell never blocks and exits 0.
+- Agent config is valid JSON, existing keys preserved, `.bak` created, mode `0600`.
+- `fm3d --setup` on a TTY still shows the banner and prompts as before.
+- `--uninstall` removes config, `.env`, token, source checkout and launchers.
+
+### Detailed specification (implementation contract)
+
+#### 1. Credential storage
+
+- `<config dir>` is `$XDG_CONFIG_HOME/formesh3d` on Linux, `~/Library/Application Support/formesh3d` on macOS, `%APPDATA%\formesh3d` on Windows, overridable with `FORMESH3D_CONFIG_DIR`.
+- New file `<config dir>/.env` is human-edited, mode `0600`, KEY=VALUE lines, `#` comments. Recognised keys: `FORMESH_MCP_URL`, `FORMESH_MCP_TOKEN`.
+- Resolution order for both values: process environment → `.env` → keyring/token file. The wizard never writes `.env`.
+- `fm3d --status` reports only presence and source, never the secret.
+
+#### 2. Non-interactive setup
+
+- `fm3d --setup --endpoint URL --token TOKEN` validates both, probes the remote server, saves them, and exits 0 without reading stdin.
+- `fm3d --setup --endpoint URL` (no token, non-TTY): validates and saves the endpoint, skips the probe, prints `Add FORESH_MCP_TOKEN=<token> to <config dir>/.env`, exits 0.
+- Any interactive path (`--setup` with missing values, `--token` without a value) on a non-TTY must fail fast with exit 2 and an actionable message instead of blocking.
+- `--setup` still clears the terminal and prints the banner on a TTY.
+
+#### 3. Agent registration
+
+- `--agent NAME` accepts `opencode`, `claude`, `claude-desktop`, `cursor`, `antigravity`, `windsurf`, `gemini`.
+- Writers merge, never replace the whole file: existing unrelated servers/keys are preserved, a `.bak` copy is written first, the result is valid indented JSON with a trailing newline and mode `0600`.
+- Server entry is always `formesh3d` executing `fm3d` with no token in the client config.
+- `--agent` can be combined with `--setup`, `--endpoint`, `--token`; on completion the client is registered and a restart hint is printed.
+
+#### 4. Skills and slash commands
+
+- Repository root `skills/`:
+  - `skills/formesh3d/SKILL.md` — agent-facing usage guide (status, setup, token via `.env`, tool list, troubleshooting).
+  - `skills/formesh3d/commands/status.md`, `setup.md`, `rotate-token.md` — slash-command prompts.
+- `install.sh` copies `skills/` to `<data dir>/skills` after installing.
+- `fm3d --install-skills [--agent NAME]` copies from `<data dir>/skills` (fallback: the checkout's `skills/`) to:
+  - `opencode`: `~/.config/opencode/skill/formesh3d/` and `~/.config/opencode/command/*.md`
+  - `claude`: `~/.claude/skills/formesh3d/` and `~/.claude/commands/*.md`
+  - other agents: `<config dir>/skills` plus a printed path, because their global skill layout is not stable.
+- Copying is idempotent and never deletes user files.
+
+#### 5. Installer output
+
+- After a successful install, `install.sh` prints a command cheat sheet (status, setup with flags, agent registration, skills, update, reinstall, uninstall) so an agent can act without re-reading the README.
+- Installer accepts `--agent NAME` and forwards it to the setup call; without a TTY it prints the exact non-interactive `fm3d --setup ... --agent NAME` command instead of launching the wizard.
+
+#### 6. Error handling
+
+- Unknown `--agent` value exits 2 and lists valid names.
+- Invalid JSON in a target client config exits 2 with the file path; the original file is untouched.
+- Failed probe exits 2 and saves nothing.
+- Ctrl+C during interactive setup rolls back partial credentials and restores the terminal.
+- `--uninstall` removes `.env`, token, config, data/source, skills copy and launchers.
+
+#### 7. Tests
+
+- Unit: `.env` resolution precedence; non-TTY setup without token saves endpoint only; unknown agent; merge preserves existing keys + `.bak`; skills copy idempotent; status JSON has no secret; prompt paths still work on TTY (pty check).
+- Manual: install from checkout, run the agent one-liners for opencode and claude, verify JSON, restart hint, `--status` before/after token.

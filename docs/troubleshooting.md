@@ -2,7 +2,7 @@
 
 ## Setup cannot access the keyring
 
-The setup wizard requires a supported OS credential manager. Unlock GNOME Keyring/Secret Service or KWallet on Linux, use macOS Keychain on macOS, or Windows Credential Manager on Windows. The package deliberately does not store the bearer token as plaintext when a keyring is unavailable.
+The setup wizard uses a supported OS credential manager when one exists (GNOME Keyring/Secret Service or KWallet on Linux, macOS Keychain, Windows Credential Manager). If none is available, it saves the bearer token to a `token` file in the owner-only config directory (`0600` on POSIX) and prints a warning. Delete that file, or use `FORMESH_MCP_TOKEN`, if you do not want the token on disk.
 
 ## Endpoint validation fails
 

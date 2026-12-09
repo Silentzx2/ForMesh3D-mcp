@@ -5,9 +5,8 @@
 Run `fm3d --setup`. The wizard validates the remote MCP endpoint, verifies the personal bearer token by initializing an MCP session and listing tools, then stores the endpoint and token separately.
 
 - Endpoint: `config.json` in the per-user ForMesh3D config directory.
-- Token: operating-system keyring only.
+- Token: operating-system keyring, or a `token` file in the same config directory when no keyring backend exists.
 - No token is written to project files, shell history, MCP client JSON, or logs.
-- No plaintext fallback is enabled.
 
 Platform stores supported by Python Keyring:
 
@@ -17,7 +16,7 @@ Platform stores supported by Python Keyring:
 | Windows | Credential Manager |
 | Linux | Secret Service (GNOME Keyring) or KWallet |
 
-On headless Linux, a Secret Service session and unlocked keyring are required. The bridge fails closed when no supported keyring backend is available.
+On headless Linux without a Secret Service session, the wizard stores the token in a `token` file with `0600` permissions instead. The runtime reads the keyring first, then that file, then `FORMESH_MCP_TOKEN`.
 
 ## Change settings
 
@@ -50,11 +49,19 @@ HTTPS is required for non-loopback endpoints. Plain HTTP is accepted only for lo
 
 ## Local file permissions
 
-The configuration directory is created with owner-only permissions where supported. `config.json` is written atomically with mode `0600` on POSIX systems. The token is not written to this file at all; it is stored by the operating system credential manager.
+The configuration directory is created with owner-only permissions where supported. `config.json` is written atomically with mode `0600` on POSIX systems. The token is never written to `config.json`: it is stored by the operating system credential manager, or in a separate `token` file with mode `0600` when no keyring backend is available.
 
 ## Installer
 
-The repository is private during development. The root `install.sh` uses unauthenticated HTTPS archive downloads and is intended to work after the repository becomes public. It does not implement a GitHub login flow or ask for a GitHub token.
+The repository is private during development. The root `install.sh` clones the repository with `git` into `~/.local/share/formesh3d/source` (or installs the local checkout it is run from) and is intended to work after the repository becomes public. It does not implement a GitHub login flow or ask for a GitHub token. Re-running it fetches the latest commit with `git`; when run from a local checkout, it installs that tree as-is.
+
+Modes: `install` (default), `update`, `reinstall`, and `rm`. The `rm` mode removes the executables, the source checkout, saved settings, and the stored token. The same lifecycle is available from the installed CLI:
+
+```bash
+fm3d --update       # git fetch + rebuild from ~/.local/share/formesh3d/source
+fm3d --reinstall    # rebuild from the current source tree
+fm3d --uninstall    # remove fm3d, settings, source checkout and token
+```
 
 ## Operational notes
 

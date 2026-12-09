@@ -181,6 +181,47 @@ def test_token_uses_keyring_adapter_and_is_never_in_settings(
     assert "s" * 48 not in config.config_file().read_text(encoding="utf-8")
 
 
+def test_missing_keyring_stores_token_in_owner_only_file(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(config, "_system_keyring", lambda: None)
+
+    assert config.keyring_available() is False
+    assert read_token() is None
+    write_token("s" * 48)
+    save_settings("https://example.test/mcp")
+
+    assert read_token() == "s" * 48
+    assert config.token_file().stat().st_mode & 0o777 == 0o600
+    assert "s" * 48 not in config.config_file().read_text(encoding="utf-8")
+
+    config.delete_token()
+    assert read_token() is None
+
+
+def test_broken_keyring_service_falls_back_to_token_file(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class BrokenKeyring:
+        def get_password(self, service: str, username: str) -> str:
+            raise RuntimeError("secret service unreachable")
+
+        def set_password(self, service: str, username: str, value: str) -> None:
+            raise RuntimeError("secret service unreachable")
+
+        def delete_password(self, service: str, username: str) -> None:
+            raise RuntimeError("secret service unreachable")
+
+    monkeypatch.setattr(config, "_system_keyring", lambda: BrokenKeyring())
+
+    assert read_token() is None
+    write_token("s" * 48)
+    assert read_token() == "s" * 48
+    assert config.token_file().stat().st_mode & 0o777 == 0o600
+    config.delete_token()
+    assert config.token_file().exists() is False
+
+
 def test_saved_settings_and_keyring_are_used_without_environment(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

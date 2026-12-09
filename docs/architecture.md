@@ -29,7 +29,7 @@ All Python modules are directly under `src/`; there is intentionally no nested `
 
 ## Request lifecycle
 
-1. The CLI loads endpoint configuration and retrieves the bearer token from the OS keyring (environment overrides are available for managed setups).
+1. The CLI loads endpoint configuration and retrieves the bearer token from the OS keyring, falling back to a `token` file when no keyring backend exists (environment overrides are available for managed setups).
 2. A single `httpx2.AsyncClient` is created with bearer auth, bounded connection pool and separate connect/read timeouts.
 3. The official MCP `Client` initializes a Streamable HTTP session and negotiates the protocol.
 4. Initial remote `tools/list` pagination completes before local STDIO starts. Invalid authentication, unreachable endpoints or unsupported schemas fail startup.
@@ -40,7 +40,7 @@ All Python modules are directly under `src/`; there is intentionally no nested `
 
 ## Credential lifecycle
 
-The setup wizard probes the endpoint before storing credentials. Endpoint configuration is saved in an owner-only local JSON file; the bearer token is stored using an OS credential manager via Python Keyring. The package does not fall back to plaintext token storage. Token rotation validates the new token before replacing the existing keyring entry.
+The setup wizard probes the endpoint before storing credentials. Endpoint configuration is saved in an owner-only local JSON file; the bearer token is stored using an OS credential manager via Python Keyring, or in an owner-only `token` file in the same directory when no keyring backend exists. Token rotation validates the new token before replacing the existing entry.
 
 ## Performance model
 
@@ -56,4 +56,3 @@ The bridge uses bounded concurrency (default 8) and does not replay a tool call 
 - No second FastAPI service, database, Redis queue or worker.
 - No duplicate ForMesh3D tool business logic.
 - No local HTTP listener; local transport is STDIO.
-- No plaintext bearer-token configuration fallback.
