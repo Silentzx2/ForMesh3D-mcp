@@ -295,6 +295,7 @@ def test_live_tool_purpose_map_and_scenario_playbooks_are_catalog_scoped() -> No
         "get_resource_status",
         "get_workspace",
         "create_workspace",
+        "upload",
         "upload_image",
         "get_asset_metadata",
         "get_asset_thumbnail",
@@ -330,14 +331,14 @@ def test_live_tool_purpose_map_and_scenario_playbooks_are_catalog_scoped() -> No
     assert "Asset ID" in prompt
     assert "ask for a valid ID if none" in prompt
     assert "do not fabricate one" in prompt
-    assert "omit workspace_id; upload_image makes a new" in prompt
+    assert "omit workspace_id; upload makes a new" in prompt
     assert prompt.endswith(json.dumps(tuple(sorted(names)), separators=(",", ":")) + "\n")
 
 
 def test_tool_purpose_map_and_scenarios_exclude_unavailable_tools() -> None:
-    prompt = build_system_prompt(["upload_image", "generate_mesh_tool"])
+    prompt = build_system_prompt(["upload", "generate_mesh_tool"])
 
-    assert "- upload_image:" in prompt
+    assert "- upload:" in prompt
     assert "- generate_mesh_tool:" in prompt
     assert "- get_workflow_run:" not in prompt
     assert "SCENARIO: IMAGE -> 3D MESH" not in prompt

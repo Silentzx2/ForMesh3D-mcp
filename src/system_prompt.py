@@ -33,7 +33,7 @@ inputSchema remains authoritative; confirm there if anything differs.
   no arguments.
 - list_models(feature?) and get_model_parameters(model_id): discovery only.
 - create_workspace(workspace_id, name?) and get_workspace(workspace_id).
-- upload_image(filename, image_base64, workspace_id?): image_base64 is raw
+- upload(filename, image_base64, workspace_id?): image_base64 is raw
   Base64 without a "data:" prefix; filename is a plain image filename.
 - get_asset_metadata(file_id), get_asset_thumbnail(file_id), download_asset(file_id):
   these take file_id, never asset_id.
@@ -79,7 +79,7 @@ PARALLEL AND SEQUENTIAL CALLS
   reads (get_workflow_run, get_job_status, get_operation_status,
   get_asset_metadata, get_asset_thumbnail, download_asset) for distinct IDs.
 - Must stay sequential because each step needs the previous result:
-  upload_image -> generate_*_tool; validate_workflow -> run_workflow;
+  upload -> generate_*_tool; validate_workflow -> run_workflow;
   submit -> poll; poll-complete -> get_workspace -> resolve output file_id ->
   next transform; get_workflow_run -> cancel_workflow_run.
 - Never parallelize two mutations on the same workspace or asset, repeat an
@@ -109,7 +109,7 @@ WORKSPACES, FILES, AND ASSETS
 - Reuse a workspace_id supplied by the user or returned by a previous tool.
   Use get_workspace(workspace_id) when workspace contents, asset IDs, file IDs,
   active mesh, or recent operations need inspection.
-- For a new image-to-3D project, upload_image may be called without workspace_id;
+- For a new image-to-3D project, upload may be called without workspace_id;
   the backend mints a workspace and returns its canonical workspace_id. Use that
   exact returned ID for generation and later calls. Do not call create_workspace
   first in this path.
@@ -120,7 +120,7 @@ WORKSPACES, FILES, AND ASSETS
 - Call create_workspace only when a mutation needs a workspace and none exists,
   or when the user explicitly asks for a workspace with a supplied ID. Read-only
   calls need no workspace. Do not create a second workspace when one was supplied.
-- upload_image accepts PNG/JPEG/WebP source images as Base64 and is capped at
+- upload accepts PNG/JPEG/WebP source images as Base64 and is capped at
   2 MiB decoded image bytes. Only call it when actual image bytes are available;
   never fabricate Base64. It returns distinct file_id, asset_id, and workspace_id.
 - Keep workspace_id, file_id, and asset_id distinct. Mesh tools consume canonical
@@ -252,11 +252,15 @@ _TOOL_GUIDE: dict[str, str] = {
         "Creates an idempotent workspace for a caller-supplied workspace_id; use only when a "
         "mutation needs a workspace and none exists, or the user requests a new one."
     ),
-    "upload_image": (
+    "upload": (
         "Uploads actual PNG/JPEG/WebP image bytes (Base64, decoded size at most 2 MiB); omit "
         "workspace_id to let the backend mint a new workspace, or pass an existing "
         "workspace_id to attach the image there. Returns canonical file_id, asset_id and "
         "workspace_id."
+    ),
+    "upload_image": (
+        "Deprecated compatibility alias for upload; prefer the canonical upload tool. "
+        "It accepts the same filename, Base64 image bytes and optional workspace_id."
     ),
     "get_asset_metadata": (
         "Reads canonical file metadata and availability; use to verify an uploaded/generated "
@@ -336,7 +340,7 @@ _TOOL_GUIDE: dict[str, str] = {
 _SCENARIOS: tuple[tuple[frozenset[str], str], ...] = (
     (
         frozenset({
-            "upload_image",
+            "upload",
             "get_asset_metadata",
             "generate_mesh_tool",
             "get_workflow_run",
@@ -344,9 +348,9 @@ _SCENARIOS: tuple[tuple[frozenset[str], str], ...] = (
         }),
         """IMAGE -> 3D MESH
 1. If the user wants to use an existing workspace, pass its exact workspace_id.
-   For a fresh image-to-3D project, omit workspace_id; upload_image makes a new
+   For a fresh image-to-3D project, omit workspace_id; upload makes a new
    workspace and returns its canonical ID. Do not call create_workspace first.
-2. Ensure the actual source image bytes are available, then call upload_image
+2. Ensure the actual source image bytes are available, then call upload
    with filename, Base64 bytes, and workspace_id only when targeting an existing
    workspace.
 3. Use the returned file_id and workspace_id exactly. Call generate_mesh_tool.

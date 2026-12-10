@@ -1,4 +1,4 @@
-"""Bridge compatibility tests against the 29-tool ForMesh3D/dev contract snapshot."""
+"""Bridge compatibility tests against the 30-tool ForMesh3D/dev contract snapshot."""
 
 from __future__ import annotations
 
@@ -167,8 +167,21 @@ FORMESH3D_TOOLS: tuple[Tool, ...] = (
         },
     ),
     Tool(
-        name="upload_image",
+        name="upload",
         description="Upload a bounded PNG/JPEG/WebP image through the existing file-upload API.",
+        input_schema={
+            "type": "object",
+            "properties": {
+                "filename": {"type": "string"},
+                "image_base64": {"type": "string"},
+                "workspace_id": {"type": ["string", "null"]},
+            },
+            "required": ["filename", "image_base64"],
+        },
+    ),
+    Tool(
+        name="upload_image",
+        description="Deprecated compatibility alias for upload; use upload instead.",
         input_schema={
             "type": "object",
             "properties": {
@@ -336,6 +349,14 @@ class MockForMesh3DRemote:
 
     async def call_tool(self, name: str, arguments: dict[str, Any]) -> Any:
         self.calls.append((name, arguments))
+        if name in {"upload", "upload_image"}:
+            return FastMCP3Result(
+                {
+                    "file_id": "asset_uploaded",
+                    "asset_id": "asset_uploaded",
+                    "workspace_id": arguments.get("workspace_id"),
+                }
+            )
         if name == "backend_health":
             return FastMCP3Result({"status": "healthy"})
         if name == "get_resource_status":
@@ -378,7 +399,7 @@ class MockForMesh3DRemote:
 
 
 @pytest.mark.asyncio
-async def test_all_29_formesh3d_tools_are_discovered_and_forwarded() -> None:
+async def test_all_30_formesh3d_tools_are_discovered_and_forwarded() -> None:
     remote = MockForMesh3DRemote()
     cfg = BridgeConfig(remote_url="https://studio.example/mcp", token="t" * 48)
     registry = RemoteToolRegistry(remote, cache_ttl=30)
@@ -387,7 +408,7 @@ async def test_all_29_formesh3d_tools_are_discovered_and_forwarded() -> None:
 
     async with Client(server) as client:
         listing = await client.list_tools()
-        assert len(listing.tools) == 29
+        assert len(listing.tools) == 30
         assert {item.name for item in listing.tools} == {t.name for t in FORMESH3D_TOOLS}
 
         by_name = {tool.name: tool for tool in listing.tools}
@@ -408,6 +429,29 @@ async def test_all_29_formesh3d_tools_are_discovered_and_forwarded() -> None:
         assert "checkpoint" not in motion
         for remote_tool in listing.tools:
             assert "available_vram_mb" not in remote_tool.input_schema.get("properties", {})
+
+        upload_tool = by_name["upload"]
+        legacy_upload_tool = by_name["upload_image"]
+        assert upload_tool.input_schema["required"] == ["filename", "image_base64"]
+        assert legacy_upload_tool.input_schema["required"] == ["filename", "image_base64"]
+        upload_args = {
+            "filename": "source.png",
+            "image_base64": "cG5n",
+            "workspace_id": "ws_alpha",
+        }
+        uploaded = await client.call_tool("upload", upload_args)
+        assert uploaded.is_error is False
+        assert uploaded.structured_content == {
+            "file_id": "asset_uploaded",
+            "asset_id": "asset_uploaded",
+            "workspace_id": "ws_alpha",
+        }
+        assert remote.calls[-1] == ("upload", upload_args)
+
+        legacy_uploaded = await client.call_tool("upload_image", upload_args)
+        assert legacy_uploaded.is_error is False
+        assert legacy_uploaded.structured_content == uploaded.structured_content
+        assert remote.calls[-1] == ("upload_image", upload_args)
 
         health = await client.call_tool("backend_health", {})
         assert health.is_error is False
