@@ -29,20 +29,20 @@ def test_endpoint_change_probes_before_persisting(monkeypatch: pytest.MonkeyPatc
     saved: list[str] = []
     monkeypatch.setattr(main, "_token_from_settings", lambda: "t" * 48)
     monkeypatch.setattr(main, "_probe", lambda *_args: 19)
-    monkeypatch.setattr(main, "save_settings", saved.append)
+    monkeypatch.setattr(main, "save_env", lambda **kwargs: saved.append(kwargs))
 
     assert main.run_endpoint("https://new.example/mcp", main.TerminalUI()) == 0
-    assert saved == ["https://new.example/mcp"]
+    assert saved == [{"endpoint": "https://new.example/mcp"}]
 
 
 def test_token_change_probes_before_saving(monkeypatch: pytest.MonkeyPatch) -> None:
     saved: list[str] = []
     monkeypatch.setattr(main, "_endpoint_from_settings", lambda: "https://example.test/mcp")
     monkeypatch.setattr(main, "_probe", lambda *_args: 3)
-    monkeypatch.setattr(main, "write_token", saved.append)
+    monkeypatch.setattr(main, "save_env", lambda **kwargs: saved.append(kwargs))
 
     assert main.run_token(main.TerminalUI(), "n" * 48) == 0
-    assert saved == ["n" * 48]
+    assert saved == [{"token": "n" * 48}]
 
 
 def test_management_flags_parse() -> None:
@@ -102,30 +102,6 @@ def test_is_owned_launcher_recognizes_existing_native_binary(tmp_path: Path) -> 
 
     assert main._is_owned_launcher(link, native_root) is True
     assert main._is_owned_launcher(other, native_root) is False
-
-
-def test_save_credentials_rolls_back_on_interrupt(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    tokens: list[str | None] = [None]
-    deleted: list[bool] = []
-
-    def fake_write(value: str) -> None:
-        tokens[0] = value
-
-    def interrupted(_endpoint: str) -> None:
-        raise KeyboardInterrupt
-
-    monkeypatch.setattr(main, "read_token", lambda: tokens[0])
-    monkeypatch.setattr(main, "write_token", fake_write)
-    monkeypatch.setattr(main, "save_settings", interrupted)
-    monkeypatch.setattr(config, "delete_token", lambda: deleted.append(True))
-
-    with pytest.raises(KeyboardInterrupt):
-        main._save_credentials("https://example.test/mcp", "t" * 40)
-
-    assert deleted == [True]
-    assert tokens[0] == "t" * 40  # written by us, then removed by the rollback
 
 
 def test_update_fetches_and_rebuilds_a_managed_checkout(
@@ -188,16 +164,17 @@ def test_uninstall_removes_settings_and_launchers(
         path.mkdir()
     (data_path / "source").mkdir()
     (bin_dir / "fm3d").write_text("launcher", encoding="utf-8")
-    deleted: list[bool] = []
+    env_path = config_path / ".env"
+    env_path.write_text("FORMESH_MCP_TOKEN=secret\n", encoding="utf-8")
 
     monkeypatch.setattr(main, "config_dir", lambda: config_path)
+    monkeypatch.setattr(main, "env_file", lambda: env_path)
     monkeypatch.setattr(main, "data_dir", lambda: data_path)
     monkeypatch.setattr(main, "_uv_tool_bin", lambda: bin_dir)
-    monkeypatch.setattr(main, "delete_token", lambda: deleted.append(True))
     monkeypatch.setattr(main.shutil, "which", lambda name: None)
 
     assert main.run_uninstall(main.TerminalUI()) == 0
-    assert deleted == [True]
+    assert env_path.exists() is False
     assert config_path.exists() is False
     assert data_path.exists() is False
     assert (bin_dir / "fm3d").exists() is False

@@ -402,11 +402,18 @@ async def test_download_asset_streams_to_local_destination(tmp_path: Any) -> Non
                     "file_id": "file_123",
                     "filename": "scene.glb",
                     "download_url": "/api/v1/file-upload/download/file_123",
+                    "file_size_bytes": len(b"mesh-data"),
+                    "sha256": __import__("hashlib").sha256(b"mesh-data").hexdigest(),
                 },
             )
 
         async def download_file(
-            self, *, download_path: str, local_path: Any
+            self,
+            *,
+            download_path: str,
+            local_path: Any,
+            expected_size: int,
+            expected_sha256: str | None,
         ) -> tuple[int, str]:
             from pathlib import Path
             assert download_path == "/api/v1/file-upload/download/file_123"

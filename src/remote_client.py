@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import hmac
 import json
 import logging
 import os
+import re
 import tempfile
 from contextlib import AsyncExitStack
 from enum import Enum
@@ -23,6 +26,7 @@ from errors import RemoteConnectionError, RemoteDownloadError, RemoteUploadError
 
 logger = logging.getLogger(__name__)
 FILE_TRANSFER_CHUNK_SIZE = 8 * 1024 * 1024
+MAX_DOWNLOAD_BYTES = 2 * 1024 * 1024 * 1024
 
 
 class SessionState(Enum):
@@ -301,6 +305,8 @@ class RemoteMCPClient:
         *,
         download_path: str,
         local_path: Any,
+        expected_size: int | None = None,
+        expected_sha256: str | None = None,
     ) -> tuple[int, str]:
         """Stream a same-origin backend asset route to a local file in 8 MiB chunks."""
         parsed = urlsplit(self._config.remote_url)
@@ -321,16 +327,35 @@ class RemoteMCPClient:
             raise RemoteDownloadError("Remote HTTP client is not initialized")
 
         path = Path(local_path)
-        if not path.parent.is_dir() or (path.exists() and not path.is_file()):
+        if not path.parent.is_dir():
             raise RemoteDownloadError(
-                "Download destination must be a file in an existing directory"
+                "Download destination must be in an existing directory"
             )
+        if path.exists():
+            raise RemoteDownloadError(
+                "Download destination already exists; choose a new path to avoid overwriting it"
+            )
+        max_bytes = MAX_DOWNLOAD_BYTES
+        if expected_size is not None and (
+            isinstance(expected_size, bool)
+            or not isinstance(expected_size, int)
+            or expected_size <= 0
+            or expected_size > max_bytes
+        ):
+            raise RemoteDownloadError("Asset size metadata is invalid or exceeds the local download limit")
+        if expected_sha256 is not None and (
+            not isinstance(expected_sha256, str)
+            or re.fullmatch(r"[0-9a-f]{64}", expected_sha256) is None
+        ):
+            raise RemoteDownloadError("Asset SHA-256 metadata is invalid")
 
         descriptor, temporary_name = tempfile.mkstemp(
             prefix=".fm3d-download-", suffix=".part", dir=path.parent
         )
         origin = f"{parsed.scheme}://{parsed.netloc}"
         total_bytes = 0
+        content_length: int | None = None
+        digest = hashlib.sha256()
         content_type = "application/octet-stream"
         buffer = bytearray()
         timeout = httpx2.Timeout(
@@ -342,7 +367,10 @@ class RemoteMCPClient:
         try:
             with os.fdopen(descriptor, "wb") as output:
                 async with self._http_client.stream(
-                    "GET", f"{origin}{download_path}", timeout=timeout
+                    "GET",
+                    f"{origin}{download_path}",
+                    headers={"Authorization": ""},
+                    timeout=timeout,
                 ) as response:
                     if not 200 <= response.status_code < 300:
                         body_size = 0
@@ -353,12 +381,28 @@ class RemoteMCPClient:
                         raise RemoteDownloadError(
                             f"ForMesh3D rejected the download (HTTP {response.status_code})"
                         )
+                    raw_content_length = response.headers.get("content-length")
+                    if raw_content_length is not None:
+                        try:
+                            content_length = int(raw_content_length)
+                        except (TypeError, ValueError) as exc:
+                            raise RemoteDownloadError("ForMesh3D returned an invalid Content-Length") from exc
+                        if content_length < 0 or content_length > max_bytes:
+                            raise RemoteDownloadError("Asset exceeds the local download size limit")
+                        if expected_size is not None and content_length != expected_size:
+                            raise RemoteDownloadError("Download Content-Length does not match asset metadata")
                     content_type = response.headers.get(
                         "content-type", "application/octet-stream"
                     ).split(";", 1)[0]
                     async for chunk in response.aiter_bytes():
                         if not chunk:
                             continue
+                        total_bytes += len(chunk)
+                        if total_bytes > max_bytes:
+                            raise RemoteDownloadError("Asset exceeds the local download size limit")
+                        if expected_size is not None and total_bytes > expected_size:
+                            raise RemoteDownloadError("Downloaded bytes exceed asset metadata size")
+                        digest.update(chunk)
                         view = memoryview(chunk)
                         offset = 0
                         while offset < len(view):
@@ -372,14 +416,29 @@ class RemoteMCPClient:
                                 buffer.clear()
                     if buffer:
                         output.write(buffer)
-                        total_bytes += len(buffer)
 
-            os.replace(temporary_name, path)
+            if total_bytes <= 0:
+                raise RemoteDownloadError("ForMesh3D returned an empty asset")
+            if expected_size is not None and total_bytes != expected_size:
+                raise RemoteDownloadError("Downloaded byte count does not match asset metadata")
+            if content_length is not None and total_bytes != content_length:
+                raise RemoteDownloadError("Downloaded byte count does not match Content-Length")
+            if expected_sha256 is not None and not hmac.compare_digest(
+                digest.hexdigest(), expected_sha256
+            ):
+                raise RemoteDownloadError("Downloaded asset failed SHA-256 integrity verification")
+
+            # Hard-link publication is atomic and refuses to replace an existing destination.
+            os.link(temporary_name, path)
             return total_bytes, content_type
         except asyncio.CancelledError:
             raise
         except RemoteDownloadError:
             raise
+        except FileExistsError as exc:
+            raise RemoteDownloadError(
+                "Download destination already exists; no existing file was overwritten"
+            ) from exc
         except (httpx2.HTTPError, OSError, TimeoutError) as exc:
             raise RemoteDownloadError(
                 "File download failed or timed out; the incomplete file was removed."
