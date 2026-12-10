@@ -5,7 +5,6 @@ from pathlib import Path
 
 import pytest
 
-import config
 import main
 from config import ConfigurationError
 from errors import RemoteConnectionError

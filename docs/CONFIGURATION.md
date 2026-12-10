@@ -9,7 +9,7 @@ Run `fm3d --setup`. The wizard validates the remote MCP endpoint, verifies the p
 - Older OS-keyring and token-file credentials remain a fallback for existing installations.
 - The token is never written to project files, shell history, MCP client JSON, or logs.
 
-### Platform stores supported by Python Keyring
+### Legacy credential fallback: Python Keyring
 
 | Platform | Secure store |
 |---|---|
@@ -17,7 +17,7 @@ Run `fm3d --setup`. The wizard validates the remote MCP endpoint, verifies the p
 | Windows | Credential Manager |
 | Linux | Secret Service (GNOME Keyring) or KWallet |
 
-On headless Linux without a Secret Service session, the wizard stores the token in a `token` file with `0600` permissions instead. The runtime reads the keyring first, then that file, then `FORMESH_MCP_TOKEN`.
+These stores are read only as a compatibility fallback for installations created by older bridge versions. New setup stores the endpoint and token in `.env`; the runtime checks the process environment, then `.env`, then the legacy keyring/token file.
 
 ## Change settings
 
@@ -74,7 +74,7 @@ Downloads use the existing backend route. The bridge verifies the declared byte 
 
 ## Local file permissions
 
-The configuration directory is created with owner-only permissions where supported. `config.json` is written atomically with mode `0600` on POSIX systems. The token is never written to `config.json`: it is stored by the operating system credential manager, or in a separate `token` file with mode `0600` when no keyring backend is available.
+The configuration directory is created with owner-only permissions where supported. The `.env` file is written atomically with mode `0600` on POSIX systems and contains the endpoint and token. Legacy keyring and token-file credentials are read only as fallbacks; new setup does not write them.
 
 Agent registration helpers write MCP client config files with owner-only permissions and keep a `.bak` of the original.
 
@@ -99,7 +99,6 @@ An MCP client cancellation does not necessarily cancel a remote GPU job. Use the
 | File | Purpose | Permissions |
 |---|---|---|
 | `~/.config/formesh3d/.env` | Primary endpoint + token store | `0600` |
-| `~/.config/formesh3d/config.json` | Legacy endpoint fallback | `0600` |
 | `~/.config/formesh3d/token` | Legacy token fallback | `0600` |
 | OS keyring | Legacy token fallback | OS-managed |
 
