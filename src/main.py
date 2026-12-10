@@ -273,7 +273,9 @@ def register_agent(name: str, ui: TerminalUI) -> None:
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError) as exc:
-            raise ConfigurationError(f"{path} is not readable JSON; fix or remove it first") from exc
+            raise ConfigurationError(
+                f"{path} is not readable JSON; fix or remove it first"
+            ) from exc
         if not isinstance(data, dict):
             raise ConfigurationError(f"{path} must contain a JSON object")
         shutil.copy2(path, path.with_name(path.name + ".bak"))
@@ -358,7 +360,10 @@ def run_setup(
     previous_endpoint = load_settings().get("endpoint", "")
     previous_token = _token_from_settings(required=False)
     print(ui.paint("  Connect this local bridge to your ForMesh3D server.", "dim"))
-    print("  The endpoint and token are stored in your .env file with owner-only permissions (0600).\n")
+    print(
+        "  The endpoint and token are stored in your .env file "
+        "with owner-only permissions (0600).\n"
+    )
 
     if endpoint:
         endpoint = validate_endpoint(endpoint)
@@ -419,7 +424,8 @@ def run_setup(
     print("  Show status as JSON:        fm3d --status")
     if not token:
         print(
-            f"  Token still needed:         add FORESH_MCP_TOKEN to {env_file()} and restart the client"
+            "  Token still needed:         add FORESH_MCP_TOKEN to "
+            f"{env_file()} and restart the client"
         )
     print()
     return 0
@@ -900,7 +906,10 @@ def _build_parser() -> argparse.ArgumentParser:
         "--agent",
         metavar="NAME",
         choices=_AGENTS,
-        help="register fm3d in an MCP client config (opencode, claude, claude-desktop, cursor, antigravity, windsurf, gemini)",
+        help=(
+            "register fm3d in an MCP client config "
+            "(opencode, claude, claude-desktop, cursor, antigravity, windsurf, gemini)"
+        ),
     )
     parser.add_argument(
         "--version",

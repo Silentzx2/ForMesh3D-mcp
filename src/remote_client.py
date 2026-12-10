@@ -10,7 +10,7 @@ import logging
 import os
 import re
 import tempfile
-from contextlib import AsyncExitStack
+from contextlib import AsyncExitStack, suppress
 from enum import Enum
 from pathlib import Path
 from typing import Any
@@ -449,10 +449,8 @@ class RemoteMCPClient:
                 "File download failed or timed out; the incomplete file was removed."
             ) from exc
         finally:
-            try:
+            with suppress(FileNotFoundError):
                 os.unlink(temporary_name)
-            except FileNotFoundError:
-                pass
 
     async def __aexit__(self, exc_type: Any, exc: Any, traceback: Any) -> None:
         try:

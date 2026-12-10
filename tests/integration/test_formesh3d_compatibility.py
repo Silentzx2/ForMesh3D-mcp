@@ -230,9 +230,12 @@ FORMESH3D_TOOLS: tuple[Tool, ...] = (
     Tool(
         name="generate_mesh_tool",
         description="Validate and enqueue image-to-3D plus requested optional stages; returns run_id.",
-        input_schema={"type": "object", "properties": {
-            "workspace_id": {"type": "string"}, "image_file_id": {"type": "string"},
-            "model_id": {"type": ["string", "null"]},
+        input_schema={
+            "type": "object",
+            "properties": {
+                "workspace_id": {"type": "string"},
+                "image_file_id": {"type": "string"},
+                "model_id": {"type": ["string", "null"]},
             "retopo": {"type": "boolean"}, "texture": {"type": "boolean"},
             "rig": {"type": "boolean"}, "refine": {"type": "boolean"},
             "parameters": {"type": ["object", "null"]},
@@ -304,7 +307,10 @@ FORMESH3D_TOOLS: tuple[Tool, ...] = (
     ),
     Tool(
         name="generate_motion_tool",
-        description="Submit text-to-motion generation; returns scheduler job_id and optional operation_id.",
+        description=(
+            "Submit text-to-motion generation; returns scheduler job_id "
+            "and optional operation_id."
+        ),
         input_schema={"type": "object", "properties": {
             "workspace_id": {"type": "string"}, "prompt": {"type": "string"},
             "model_id": {"type": ["string", "null"]},
@@ -388,9 +394,13 @@ class MockForMesh3DRemote:
                 result_type="complete",
             )
         if name == "create_workspace":
-            return FastMCP3Result({"workspace_id": arguments["workspace_id"], "name": arguments.get("name")})
+            return FastMCP3Result(
+                {"workspace_id": arguments["workspace_id"], "name": arguments.get("name")}
+            )
         if name == "generate_mesh_tool":
-            return FastMCP3Result({"file_id": "file_generated", "workspace_id": arguments["workspace_id"]})
+            return FastMCP3Result(
+                {"file_id": "file_generated", "workspace_id": arguments["workspace_id"]}
+            )
         raise AssertionError(f"Unexpected tool call: {name}")
 
     async def upload_file(
@@ -400,7 +410,11 @@ class MockForMesh3DRemote:
         assert upload_path.startswith("/api/v1/file-upload/direct/")
         assert upload_token == "ticket-secret"
         assert Path(local_path).stat().st_size == expected_size
-        return {"file_id": "asset_uploaded", "asset_id": "asset_uploaded", "workspace_id": "ws_alpha"}
+        return {
+            "file_id": "asset_uploaded",
+            "asset_id": "asset_uploaded",
+            "workspace_id": "ws_alpha",
+        }
 
     async def download_file(
         self,
