@@ -402,7 +402,7 @@ def run_setup(
         print(
             ui.paint(
                 f"  Add your personal token to {env_file()}:\n"
-                "  FORESH_MCP_TOKEN=<your-token>",
+                "  FORMESH_MCP_TOKEN=<your-token>",
                 "yellow",
             )
         )
@@ -424,7 +424,7 @@ def run_setup(
     print("  Show status as JSON:        fm3d --status")
     if not token:
         print(
-            "  Token still needed:         add FORESH_MCP_TOKEN to "
+            "  Token still needed:         add FORMESH_MCP_TOKEN to "
             f"{env_file()} and restart the client"
         )
     print()

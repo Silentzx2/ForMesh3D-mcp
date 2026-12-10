@@ -2,7 +2,7 @@
 
 ## First-time setup
 
-Run `fm3d --setup`. The wizard validates the remote MCP endpoint, verifies the personal bearer token by initializing an MCP session and listing tools, then stores the endpoint and token separately.
+Run `fm3d --setup`. The wizard validates the remote MCP endpoint, verifies the personal bearer token by initializing an MCP session and listing tools, then stores both in the per-user `.env` file.
 
 - **Endpoint and token**: `~/.config/formesh3d/.env`, written atomically with owner-only permissions (`0600` on POSIX).
 - Process environment variables override the values in `.env`.
@@ -27,7 +27,7 @@ fm3d --endpoint https://your-server.example/mcp
 fm3d --token                    # Rotate token (prompts for new value)
 ```
 
-`--setup` is also the reconfiguration option. `--endpoint` probes the new endpoint using the current key before saving it. `--token` verifies the new key against the saved endpoint before replacing the current keyring entry.
+`--setup` is also the reconfiguration option. `--endpoint` probes the new endpoint using the current key before saving it. `--token` verifies the new key against the saved endpoint before updating the token in `.env`.
 
 ### Agent registration
 
@@ -46,12 +46,12 @@ fm3d --setup --endpoint https://host/mcp --token <TOKEN> --agent claude
 
 ## Environment overrides
 
-Environment variables override values in the per-user `.env` file. The bridge reads the process environment first, then the `.env` file. The legacy `config.json` endpoint setting is retained only as a compatibility fallback when no endpoint is present in either source.
+Environment variables override values in the per-user `.env` file. The bridge reads the process environment first, then the per-user `.env` file. It does not read the legacy `config.json` file for endpoint configuration.
 
 | Name | Default | Constraints |
 |---|---:|---|
 | `FORMESH_MCP_URL` | saved endpoint | Absolute HTTP(S) URL with MCP path (normally `/mcp`); no credentials, query or fragment. |
-| `FORMESH_MCP_TOKEN` | saved OS-keyring token | Personal token, at least 32 characters with no whitespace or control characters. |
+| `FORMESH_MCP_TOKEN` | saved `.env` token or legacy credential fallback | Personal token, at least 32 characters with no whitespace or control characters. |
 | `FORMESH_MCP_CONNECT_TIMEOUT` | `30` seconds | `(0, 300]` |
 | `FORMESH_MCP_READ_TIMEOUT` | `300` seconds | `(0, 3600]` |
 | `FORMESH_MCP_UPLOAD_TIMEOUT` | `1800` seconds | `(0, 7200]`; direct HTTPS file-transfer read/write timeout, including backend validation response time. |
@@ -110,7 +110,7 @@ fm3d --status
 # {
 #   "configured": true,
 #   "endpoint": "https://your-host/mcp",
-#   "token_source": "keyring",
+#   "token_source": "env_file",
 #   "env_file": "/home/user/.config/formesh3d/.env",
 #   "version": "1.0.0"
 # }
