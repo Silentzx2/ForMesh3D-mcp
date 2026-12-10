@@ -229,7 +229,10 @@ FORMESH3D_TOOLS: tuple[Tool, ...] = (
     ),
     Tool(
         name="generate_mesh_tool",
-        description="Validate and enqueue image-to-3D plus requested optional stages; returns run_id.",
+        description=(
+            "Validate and enqueue image-to-3D plus requested optional stages; "
+            "returns run_id."
+        ),
         input_schema={
             "type": "object",
             "properties": {
