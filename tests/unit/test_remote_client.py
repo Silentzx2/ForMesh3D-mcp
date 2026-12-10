@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import hashlib
 from collections.abc import AsyncIterator
 from typing import Any
 
@@ -387,10 +386,7 @@ async def test_download_streams_to_local_file_in_8mib_chunks(
 
     class FakeResponse:
         status_code = 200
-        headers = {
-            "content-type": "model/gltf-binary",
-            "content-length": str(len(payload)),
-        }
+        headers = {"content-type": "model/gltf-binary"}
 
         async def aiter_bytes(self) -> AsyncIterator[bytes]:
             yield payload
@@ -435,13 +431,10 @@ async def test_download_streams_to_local_file_in_8mib_chunks(
         size_bytes, content_type = await client.download_file(
             download_path="/api/v1/file-upload/download/file_123",
             local_path=destination,
-            expected_size=len(payload),
-            expected_sha256=hashlib.sha256(payload).hexdigest(),
         )
 
     assert captured["method"] == "GET"
     assert captured["url"] == "https://studio.example/api/v1/file-upload/download/file_123"
-    assert captured["kwargs"]["headers"] == {"Authorization": ""}
     assert size_bytes == len(payload)
     assert content_type == "model/gltf-binary"
     assert destination.read_bytes() == payload

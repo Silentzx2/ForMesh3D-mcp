@@ -68,17 +68,15 @@ def test_short_token_is_rejected(monkeypatch: pytest.MonkeyPatch) -> None:
         BridgeConfig.from_env()
 
 
-def test_control_characters_in_token_are_rejected(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("bad_token", ["x" * 20 + "\r\n" + "y" * 20, "x" * 31 + "\x00"])
+def test_control_characters_in_token_are_rejected(
+    monkeypatch: pytest.MonkeyPatch, bad_token: str
+) -> None:
     monkeypatch.setenv("FORMESH_MCP_URL", "https://example.test/mcp")
-    monkeypatch.setenv("FORMESH_MCP_TOKEN", "x" * 20 + "\r\n" + "y" * 20)
+    monkeypatch.setenv("FORMESH_MCP_TOKEN", bad_token)
 
     with pytest.raises(ConfigurationError, match="control characters"):
         BridgeConfig.from_env()
-
-
-def test_nul_character_in_token_is_rejected() -> None:
-    with pytest.raises(ConfigurationError, match="control characters"):
-        config.validate_token("x" * 31 + "\x00")
 
 
 @pytest.mark.parametrize(
@@ -153,29 +151,52 @@ def test_invalid_log_level_is_rejected(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_settings_are_atomic_owner_only_and_exclude_token(tmp_path: Path) -> None:
     save_settings("https://example.test/mcp")
 
-    settings_path = config.env_file()
+    settings_path = config.config_file()
     assert load_settings() == {"endpoint": "https://example.test/mcp"}
-    assert settings_path.read_text(encoding="utf-8") == "FORMESH_MCP_URL=https://example.test/mcp\n"
+    assert "token" not in settings_path.read_text(encoding="utf-8").lower()
     assert settings_path.stat().st_mode & 0o777 == 0o600
     assert list(settings_path.parent.glob("*.tmp")) == []
 
 
-def test_token_is_stored_in_owner_only_env_file(monkeypatch: pytest.MonkeyPatch) -> None:
-    config.save_env(endpoint="https://example.test/mcp", token="s" * 48)
+def test_token_uses_keyring_adapter_and_is_never_in_settings(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class FakeKeyring:
+        value: str | None = None
 
-    settings_path = config.env_file()
-    assert config.stored_env("FORMESH_MCP_TOKEN") == "s" * 48
-    assert "s" * 48 in settings_path.read_text(encoding="utf-8")
-    assert settings_path.stat().st_mode & 0o777 == 0o600
+        def get_password(self, service: str, username: str) -> str | None:
+            assert service == "ForMesh3D MCP Bridge"
+            assert username == "remote-bearer-token"
+            return self.value
+
+        def set_password(self, service: str, username: str, value: str) -> None:
+            self.value = value
+
+    fake_keyring = FakeKeyring()
+    monkeypatch.setattr(config, "_system_keyring", lambda: fake_keyring)
+    write_token("s" * 48)
+    save_settings("https://example.test/mcp")
+
+    assert read_token() == "s" * 48
+    assert "s" * 48 not in config.config_file().read_text(encoding="utf-8")
 
 
-def test_env_file_is_primary_token_source(monkeypatch: pytest.MonkeyPatch) -> None:
-    config.save_env(endpoint="https://example.test/mcp", token="s" * 48)
+def test_missing_keyring_stores_token_in_owner_only_file(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(config, "_system_keyring", lambda: None)
 
-    cfg = BridgeConfig.from_env()
-    assert cfg.remote_url == "https://example.test/mcp"
-    assert cfg.token == "s" * 48
-    assert config.stored_env("FORMESH_MCP_TOKEN") == "s" * 48
+    assert config.keyring_available() is False
+    assert read_token() is None
+    write_token("s" * 48)
+    save_settings("https://example.test/mcp")
+
+    assert read_token() == "s" * 48
+    assert config.token_file().stat().st_mode & 0o777 == 0o600
+    assert "s" * 48 not in config.config_file().read_text(encoding="utf-8")
+
+    config.delete_token()
+    assert read_token() is None
 
 
 def test_broken_keyring_service_falls_back_to_token_file(

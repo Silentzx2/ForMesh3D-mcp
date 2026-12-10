@@ -197,21 +197,9 @@ async def _download_to_local_file(remote: Any, arguments: dict[str, Any]) -> Cal
     ):
         raise RemoteDownloadError("ForMesh3D returned an invalid download route")
 
-    expected_size = metadata.get("file_size_bytes")
-    if (
-        isinstance(expected_size, bool)
-        or not isinstance(expected_size, int)
-        or expected_size <= 0
-    ):
-        raise RemoteDownloadError("ForMesh3D returned invalid exact file-size metadata")
-    expected_sha256 = metadata.get("sha256")
-    if expected_sha256 is not None and not isinstance(expected_sha256, str):
-        raise RemoteDownloadError("ForMesh3D returned invalid SHA-256 metadata")
     size_bytes, content_type = await remote.download_file(
         download_path=expected_path,
         local_path=destination,
-        expected_size=expected_size,
-        expected_sha256=expected_sha256,
     )
     filename = metadata.get("filename")
     if not isinstance(filename, str) or not filename:

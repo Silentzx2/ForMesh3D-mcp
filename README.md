@@ -106,8 +106,8 @@ All writers merge into existing JSON, keep a `.bak`, and write with owner-only p
 ### Credential Storage Resolution Order
 
 1. Process environment: `FORMESH_MCP_URL`, `FORMESH_MCP_TOKEN`
-2. `~/.config/formesh3d/.env` (primary persistent store; owner-only, mode `0600`)
-3. Legacy OS keyring / `~/.config/formesh3d/token` fallback for installations created by older bridge versions
+2. Config file: `~/.config/formesh3d/.env` (owner-only, human-edited)
+3. OS keyring / `~/.config/formesh3d/token` (written by wizard)
 
 **Never ask the user for the token in chat.** The human pastes it into `<config dir>/.env`:
 
@@ -118,9 +118,10 @@ chmod 600 ~/.config/formesh3d/.env
 
 ### Credential storage
 
-- The endpoint URL and personal MCP bearer token are stored together in `~/.config/formesh3d/.env`, with owner-only directory/file permissions (`0700`/`0600` on POSIX).
-- Process environment variables override values in `.env`.
-- Older keyring and token-file credentials remain a fallback for existing installations; new setup writes the `.env` file.
+- Endpoint URL: stored in the per-user `config.json` with owner-only file permissions.
+- Personal MCP bearer token: stored in the operating system credential store.
+- Supported secure stores: macOS Keychain, Windows Credential Manager, and Linux Secret Service/GNOME Keyring or KWallet.
+- When no OS keyring is available (for example a headless Linux host), the wizard saves the token to a `token` file in the same owner-only config directory (`0600` on POSIX) so setup still completes. Remove that file or set `FORMESH_MCP_TOKEN` if you prefer not to keep it on disk.
 - The package never requests or stores the backend-internal `P3D_API_KEY`.
 
 The optional runtime environment variables `FORMESH_MCP_URL` and `FORMESH_MCP_TOKEN` override the stored endpoint and token for advanced deployments. Optional tuning variables are documented in [configuration](docs/CONFIGURATION.md).
@@ -184,7 +185,7 @@ The backend enforces its existing limits: 50 MiB for images and 200 MiB for mesh
 Set `FORMESH_MCP_UPLOAD_TIMEOUT` to adjust the direct upload request read/write timeout, including backend validation response time (default 1800 seconds; maximum 7200 seconds).
 ## Asset downloads
 
-The local bridge adapts `download_asset` to accept `file_id` and `destination_path` (a local path or `file://` URI). It resolves exact byte-count and SHA-256 metadata through the remote MCP tool, then streams the file over same-origin HTTPS in 8 MiB chunks to a temporary file beside the destination. The bridge checks Content-Length, actual byte count, the metadata digest when supplied, and a 2 GiB maximum download size. It publishes the completed file atomically without replacing an existing destination; if the destination already exists, choose another path. Partial files are removed on failure.
+The local bridge adapts `download_asset` to accept `file_id` and `destination_path` (a local path or `file://` URI). It calls the existing remote MCP tool to resolve the canonical backend download route, then streams the file over same-origin HTTPS in 8 MiB chunks directly to a temporary file beside the destination. On success, it atomically renames the temporary file to the requested destination; on failure, the partial file is removed.
 
 File bytes never pass through MCP JSON or Base64. The backend route is the existing relative download route, not a signed URL, and it has no per-download ticket or MCP bearer check. Keep the backend behind the same trusted HTTPS reverse proxy and treat `file_id` as access-bearing.
 

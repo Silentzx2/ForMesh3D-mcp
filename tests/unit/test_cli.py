@@ -27,7 +27,7 @@ def test_version_is_available_without_bridge_configuration() -> None:
 
 def test_endpoint_change_probes_before_persisting(monkeypatch: pytest.MonkeyPatch) -> None:
     saved: list[str] = []
-    monkeypatch.setattr(main, "_token_from_settings", lambda: "t" * 48)
+    monkeypatch.setattr(main, "_token_from_settings", lambda required=True: "t" * 48)
     monkeypatch.setattr(main, "_probe", lambda *_args: 19)
     monkeypatch.setattr(main, "save_env", lambda **kwargs: saved.append(kwargs))
 

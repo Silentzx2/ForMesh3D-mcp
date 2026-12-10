@@ -342,7 +342,9 @@ class RemoteMCPClient:
             or expected_size <= 0
             or expected_size > max_bytes
         ):
-            raise RemoteDownloadError("Asset size metadata is invalid or exceeds the local download limit")
+            raise RemoteDownloadError(
+                "Asset size metadata is invalid or exceeds the local download limit"
+            )
         if expected_sha256 is not None and (
             not isinstance(expected_sha256, str)
             or re.fullmatch(r"[0-9a-f]{64}", expected_sha256) is None
@@ -386,11 +388,15 @@ class RemoteMCPClient:
                         try:
                             content_length = int(raw_content_length)
                         except (TypeError, ValueError) as exc:
-                            raise RemoteDownloadError("ForMesh3D returned an invalid Content-Length") from exc
+                            raise RemoteDownloadError(
+                                "ForMesh3D returned an invalid Content-Length"
+                            ) from exc
                         if content_length < 0 or content_length > max_bytes:
                             raise RemoteDownloadError("Asset exceeds the local download size limit")
                         if expected_size is not None and content_length != expected_size:
-                            raise RemoteDownloadError("Download Content-Length does not match asset metadata")
+                            raise RemoteDownloadError(
+                                "Download Content-Length does not match asset metadata"
+                            )
                     content_type = response.headers.get(
                         "content-type", "application/octet-stream"
                     ).split(";", 1)[0]
@@ -412,7 +418,6 @@ class RemoteMCPClient:
                             offset = end
                             if len(buffer) == FILE_TRANSFER_CHUNK_SIZE:
                                 output.write(buffer)
-                                total_bytes += len(buffer)
                                 buffer.clear()
                     if buffer:
                         output.write(buffer)

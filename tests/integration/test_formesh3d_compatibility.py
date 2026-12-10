@@ -377,6 +377,8 @@ class MockForMesh3DRemote:
                     "filename": "mesh.glb",
                     "download_url": f"/api/v1/file-upload/download/{file_id}",
                     "file_size_mb": 0.01,
+                    "file_size_bytes": len(b"mesh-binary"),
+                    "sha256": __import__("hashlib").sha256(b"mesh-binary").hexdigest(),
                 }
             )
         if name == "get_job_status":
@@ -401,10 +403,17 @@ class MockForMesh3DRemote:
         return {"file_id": "asset_uploaded", "asset_id": "asset_uploaded", "workspace_id": "ws_alpha"}
 
     async def download_file(
-        self, *, download_path: str, local_path: Any
+        self,
+        *,
+        download_path: str,
+        local_path: Any,
+        expected_size: int,
+        expected_sha256: str | None,
     ) -> tuple[int, str]:
         from pathlib import Path
         assert download_path.startswith("/api/v1/file-upload/download/")
+        assert expected_size == len(b"mesh-binary")
+        assert expected_sha256 == __import__("hashlib").sha256(b"mesh-binary").hexdigest()
         Path(local_path).write_bytes(b"mesh-binary")
         return len(b"mesh-binary"), "model/gltf-binary"
 
