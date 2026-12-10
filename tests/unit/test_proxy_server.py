@@ -163,6 +163,12 @@ def test_agent_guidance_covers_tool_selection_pipeline_and_error_contracts() -> 
 
     required_guidance = (
         "Call only exact canonical names",
+        "FIRST-ATTEMPT ARGUMENTS",
+        "take file_id, never asset_id",
+        "idempotency_key must be",
+        "WORKFLOW GRAPH SHAPE",
+        "PARALLEL AND SEQUENTIAL CALLS",
+        "Batch independent discovery together",
         "Image-to-3D: generate_mesh_tool",
         "Existing mesh: texture_mesh_tool",
         "Text prompt to motion: generate_motion_tool",

@@ -1,14 +1,14 @@
-# Configuration and security
+# Configuration and Security
 
 ## First-time setup
 
 Run `fm3d --setup`. The wizard validates the remote MCP endpoint, verifies the personal bearer token by initializing an MCP session and listing tools, then stores the endpoint and token separately.
 
-- Endpoint: `config.json` in the per-user ForMesh3D config directory.
-- Token: operating-system keyring, or a `token` file in the same config directory when no keyring backend exists.
-- No token is written to project files, shell history, MCP client JSON, or logs.
+- **Endpoint**: `config.json` in the per-user ForMesh3D config directory (`~/.config/formesh3d/`).
+- **Token**: operating-system keyring, or a `token` file in the same config directory when no keyring backend exists.
+- **No token** is written to project files, shell history, MCP client JSON, or logs.
 
-Platform stores supported by Python Keyring:
+### Platform stores supported by Python Keyring
 
 | Platform | Secure store |
 |---|---|
@@ -21,12 +21,27 @@ On headless Linux without a Secret Service session, the wizard stores the token 
 ## Change settings
 
 ```bash
-fm3d --setup
+fm3d --setup                    # Full reconfiguration wizard
 fm3d --endpoint https://your-server.example/mcp
-fm3d --token
+fm3d --token                    # Rotate token (prompts for new value)
 ```
 
 `--setup` is also the reconfiguration option. `--endpoint` probes the new endpoint using the current key before saving it. `--token` verifies the new key against the saved endpoint before replacing the current keyring entry.
+
+### Agent registration
+
+```bash
+fm3d --agent opencode           # Register in ~/.config/opencode/opencode.json
+fm3d --agent claude             # Register in ~/.claude.json
+fm3d --agent cursor             # Register in ~/.cursor/mcp.json
+# etc.
+```
+
+Agents can also be registered non-interactively during setup:
+```bash
+fm3d --setup --endpoint https://host/mcp --agent opencode
+fm3d --setup --endpoint https://host/mcp --token <TOKEN> --agent claude
+```
 
 ## Environment overrides
 
@@ -51,9 +66,11 @@ HTTPS is required for non-loopback endpoints. Plain HTTP is accepted only for lo
 
 The configuration directory is created with owner-only permissions where supported. `config.json` is written atomically with mode `0600` on POSIX systems. The token is never written to `config.json`: it is stored by the operating system credential manager, or in a separate `token` file with mode `0600` when no keyring backend is available.
 
+Agent registration helpers write MCP client config files with owner-only permissions and keep a `.bak` of the original.
+
 ## Installer
 
-The repository is private during development. The root `install.sh` clones the repository with `git` into `~/.local/share/formesh3d/source` (or installs the local checkout it is run from) and is intended to work after the repository becomes public. It does not implement a GitHub login flow or ask for a GitHub token. Re-running it fetches the latest commit with `git`; when run from a local checkout, it installs that tree as-is.
+The repository is public. The root `install.sh` clones the repository with `git` into `~/.local/share/formesh3d/source` (or installs the local checkout it is run from) and is intended to work without a GitHub login. It does not implement a GitHub login flow or ask for a GitHub token. Re-running it fetches the latest commit with `git`; when run from a local checkout, it installs that tree as-is.
 
 Modes: `install` (default), `update`, `reinstall`, and `rm`. The `rm` mode removes the executables, the source checkout, saved settings, and the stored token. The same lifecycle is available from the installed CLI:
 
@@ -66,3 +83,28 @@ fm3d --uninstall    # remove fm3d, settings, source checkout and token
 ## Operational notes
 
 An MCP client cancellation does not necessarily cancel a remote GPU job. Use the ForMesh3D job/workspace controls to inspect or cancel backend work. Do not automatically retry a tool call after a timeout or disconnect when the remote operation may already have started.
+
+### Credential file locations (per user)
+
+| File | Purpose | Permissions |
+|---|---|---|
+| `~/.config/formesh3d/config.json` | Endpoint URL + metadata | `0600` |
+| `~/.config/formesh3d/.env` | Optional manual overrides | `0600` |
+| `~/.config/formesh3d/token` | Keyring fallback (headless) | `0600` |
+| OS keyring | Primary token store | OS-managed |
+
+### Verifying setup
+
+```bash
+fm3d --status
+# Output:
+# {
+#   "configured": true,
+#   "endpoint": "https://your-host/mcp",
+#   "token_source": "keyring",
+#   "env_file": "/home/user/.config/formesh3d/.env",
+#   "version": "1.0.0"
+# }
+```
+
+`token_source` values: `keyring`, `token_file`, `env`, `none`.

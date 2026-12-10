@@ -26,6 +26,65 @@ SOURCE OF TRUTH AND TOOL SELECTION
   list_models(feature=...) when model availability or selection matters.
   Use get_model_parameters(model_id=...) before supplying model-specific values.
 
+FIRST-ATTEMPT ARGUMENTS (exact tool -> arguments)
+Send these exact argument names/values so the first call succeeds. The live
+inputSchema remains authoritative; confirm there if anything differs.
+- backend_health(), list_features(), get_resource_status(), workflow_catalog():
+  no arguments.
+- list_models(feature?) and get_model_parameters(model_id): discovery only.
+- create_workspace(workspace_id, name?) and get_workspace(workspace_id).
+- upload_image(filename, image_base64, workspace_id?): image_base64 is raw
+  Base64 without a "data:" prefix; filename is a plain image filename.
+- get_asset_metadata(file_id), get_asset_thumbnail(file_id), download_asset(file_id):
+  these take file_id, never asset_id.
+- get_job_status(job_id) and get_operation_status(operation_id).
+- list_workflows(workspace_id?, limit<=200), get_workflow(workflow_id),
+  list_workflow_runs(workspace_id?, workflow_id?, limit<=200).
+- validate_workflow(definition, workspace_id?, runtime_inputs?,
+  require_model_weights?).
+- run_workflow(workspace_id, idempotency_key, exactly one of workflow_id or
+  definition, runtime_inputs?, require_model_weights?): idempotency_key must be
+  8-128 safe characters (letters, digits, dot, dash, underscore, colon).
+- get_workflow_run(run_id) and cancel_workflow_run(run_id).
+- generate_mesh_tool(workspace_id, image_file_id, model_id?, parameters?,
+  retopo?, texture?, rig?, refine?, plus retopo_model_id/retopo_parameters,
+  texture_model_id/texture_parameters, rig_model_id/rig_parameters,
+  refine_model_id/refine_parameters).
+- texture_mesh_tool(workspace_id, mesh_file_id, image_file_id?, model_id?,
+  parameters?).
+- auto_rig_mesh_tool / retopologize_mesh_tool / unwrap_uv_tool /
+  segment_mesh_tool(workspace_id, mesh_file_id, model_id?, parameters?).
+- refine_mesh_tool(workspace_id, mesh_file_id, image_file_id (required),
+  model_id?, parameters?).
+- generate_motion_tool(workspace_id, prompt, model_id?, parameters?, seed?,
+  target_skeleton?, target_bones?, input_asset_id?).
+
+WORKFLOW GRAPH SHAPE
+- definition = {format:"formesh3d.workflow", schema_version:1,
+  metadata:{name,...}, nodes:[...], edges:[...]}.
+- node = {id, type, node_version:1, position?,
+  parameters:{model_id?, model_parameters?}, input_bindings:{}}.
+- edge = {id, source:{node_id, port_id}, target:{node_id, port_id}}.
+- runtime_inputs binds file inputs by node id:
+  {"<node_id>": {"file_id": "<returned file_id>"}}.
+- Read node type and port names from workflow_catalog, and model_id values from
+  list_models; do not guess either.
+
+PARALLEL AND SEQUENTIAL CALLS
+- You may emit several tool calls in one turn; independent calls run
+  concurrently. Batch independent discovery together instead of one-by-one.
+- Safe in parallel: backend_health, list_features, list_models,
+  get_model_parameters, get_resource_status, workflow_catalog, list_workflows,
+  get_workflow, list_workflow_runs, get_workspace, and read-only status/asset
+  reads (get_workflow_run, get_job_status, get_operation_status,
+  get_asset_metadata, get_asset_thumbnail, download_asset) for distinct IDs.
+- Must stay sequential because each step needs the previous result:
+  upload_image -> generate_*_tool; validate_workflow -> run_workflow;
+  submit -> poll; poll-complete -> get_workspace -> resolve output file_id ->
+  next transform; get_workflow_run -> cancel_workflow_run.
+- Never parallelize two mutations on the same workspace or asset, repeat an
+  identical poll, or replay an ambiguous mutation before checking its state.
+
 MODEL READINESS AND PARAMETERS
 - A model is eligible only when live backend metadata reports enabled=true,
   status="ready", and weights_available=true. Never infer readiness from a model
@@ -138,6 +197,8 @@ REMOTE RESOURCES AND ORCHESTRATION
 - get_resource_status reports the REMOTE scheduler's GPU capacity. available_mb
   includes the GPU monitor's memory buffer and tracked allocations, but is only
   a snapshot, not a reservation. The scheduler rechecks capacity at submission.
+  If capacity is not exposed (for example multi-worker mode), the tool returns
+  available=false with a message; treat that as unknown, not as zero VRAM.
 - Never compare the MCP client's local GPU/VRAM to remote worker capacity and
   never pass client GPU memory to a tool. The backend scheduler owns placement,
   admission, offload, and multi-GPU decisions. Never guess VRAM thresholds.

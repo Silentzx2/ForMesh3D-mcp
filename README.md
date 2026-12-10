@@ -1,10 +1,8 @@
-# ForMesh3D MCP
+# ForMesh3D MCP Bridge
 
 ![ForMesh3D MCP banner](assets/formesh3d-mcp-banner.png)
 
 [![CI](https://github.com/Silentzx2/ForMesh3D-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/Silentzx2/ForMesh3D-mcp/actions/workflows/ci.yml)
-
-> **Development in progress — not ready for general use.** This package is actively being built and may change without notice. If you'd like to help, open an issue or send a pull request (see [CONTRIBUTING.md](CONTRIBUTING.md)). Do not depend on it in production yet.
 
 A fast local **STDIO MCP bridge** for your ForMesh3D server. It exposes the remote server's live tools to Cursor, Claude Code, VS Code and other MCP clients without copying backend logic, models, scheduler code or GPU workloads onto the user's machine.
 
@@ -24,7 +22,7 @@ Cursor / Claude Code / VS Code / any MCP host
        Models · GPU · Jobs · Workspaces
 ```
 
-The bridge discovers the live remote tool catalog. Tool names, arguments, schemas and results are forwarded from the ForMesh3D server; this project does not maintain a second tool catalog.
+The bridge discovers the live remote tool catalog at startup. Tool names, arguments, schemas and results are forwarded from the ForMesh3D server; this project maintains **no second tool catalog** and contains **no domain logic**.
 
 ## Install
 
@@ -112,6 +110,7 @@ All writers merge into existing JSON, keep a `.bak`, and write with owner-only p
 3. OS keyring / `~/.config/formesh3d/token` (written by wizard)
 
 **Never ask the user for the token in chat.** The human pastes it into `<config dir>/.env`:
+
 ```bash
 echo "FORMESH_MCP_TOKEN=<your-personal-token>" >> ~/.config/formesh3d/.env
 chmod 600 ~/.config/formesh3d/.env
@@ -125,7 +124,7 @@ chmod 600 ~/.config/formesh3d/.env
 - When no OS keyring is available (for example a headless Linux host), the wizard saves the token to a `token` file in the same owner-only config directory (`0600` on POSIX) so setup still completes. Remove that file or set `FORMESH_MCP_TOKEN` if you prefer not to keep it on disk.
 - The package never requests or stores the backend-internal `P3D_API_KEY`.
 
-The optional runtime environment variables `FORMESH_MCP_URL` and `FORMESH_MCP_TOKEN` override the stored endpoint and token for advanced deployments. Optional tuning variables are documented in [configuration](docs/configuration.md).
+The optional runtime environment variables `FORMESH_MCP_URL` and `FORMESH_MCP_TOKEN` override the stored endpoint and token for advanced deployments. Optional tuning variables are documented in [configuration](docs/CONFIGURATION.md).
 
 ## Native CLI build
 
@@ -197,7 +196,7 @@ uv run pyright
 uv build --no-sources
 ```
 
-See [architecture](docs/architecture.md), [configuration and security](docs/configuration.md), [development](docs/development.md), and [troubleshooting](docs/troubleshooting.md). The original implementation plan is retained in [TASKS.md](docs/TASKS.md), with later implementation decisions appended separately.
+See [architecture](docs/ARCHITECTURE.md), [configuration and security](docs/CONFIGURATION.md), and [troubleshooting](docs/TROUBLESHOOTING.md).
 
 ## Distribution status
 
