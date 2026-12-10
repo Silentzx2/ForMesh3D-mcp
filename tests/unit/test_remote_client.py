@@ -11,7 +11,7 @@ from mcp.types import CallToolResult, ListToolsResult, TextContent, Tool
 
 import remote_client
 from config import BridgeConfig
-from errors import RemoteConnectionError
+from errors import RemoteConnectionError, RemoteDownloadError
 from remote_client import RemoteMCPClient, SessionState, _safe_connection_error_message
 
 
@@ -446,3 +446,19 @@ async def test_download_streams_to_local_file_in_8mib_chunks(
     assert content_type == "model/gltf-binary"
     assert destination.read_bytes() == payload
     assert {path.name for path in tmp_path.iterdir()} == {"scene.glb"}
+
+@pytest.mark.asyncio
+async def test_download_does_not_overwrite_existing_file(tmp_path: Any) -> None:
+    destination = tmp_path / "existing.glb"
+    destination.write_bytes(b"keep-existing-content")
+
+    client = RemoteMCPClient(_make_config())
+    client._http_client = object()
+
+    with pytest.raises(RemoteDownloadError, match="already exists"):
+        await client.download_file(
+            download_path="/api/v1/file-upload/download/file_123",
+            local_path=destination,
+        )
+
+    assert destination.read_bytes() == b"keep-existing-content"
