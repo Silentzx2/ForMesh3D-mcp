@@ -308,21 +308,30 @@ class RemoteMCPClient:
         expected_size: int | None = None,
         expected_sha256: str | None = None,
     ) -> tuple[int, str]:
-        """Stream a same-origin backend asset route to a local file in 8 MiB chunks."""
-        parsed = urlsplit(self._config.remote_url)
-        if parsed.scheme != "https" and parsed.hostname not in {
-            "localhost",
-            "127.0.0.1",
-            "::1",
-        }:
-            raise RemoteDownloadError("Direct file download requires HTTPS")
-        if (
-            not download_path.startswith("/api/v1/file-upload/download/")
-            or "?" in download_path
-            or "#" in download_path
-            or ".." in download_path
-        ):
-            raise RemoteDownloadError("ForMesh3D returned an invalid download path")
+        """Stream a backend asset route to a local file in 8 MiB chunks.
+
+        download_path may be a relative path (resolved against the MCP origin)
+        or an absolute http/https URL (e.g. a backend download URL).
+        """
+        if download_path.startswith("http://") or download_path.startswith("https://"):
+            full_url = download_path
+        else:
+            parsed = urlsplit(self._config.remote_url)
+            if parsed.scheme != "https" and parsed.hostname not in {
+                "localhost",
+                "127.0.0.1",
+                "::1",
+            }:
+                raise RemoteDownloadError("Direct file download requires HTTPS")
+            if (
+                not download_path.startswith("/api/v1/file-upload/download/")
+                or "?" in download_path
+                or "#" in download_path
+                or ".." in download_path
+            ):
+                raise RemoteDownloadError("ForMesh3D returned an invalid download path")
+            origin = f"{parsed.scheme}://{parsed.netloc}"
+            full_url = f"{origin}{download_path}"
         if self._http_client is None:
             raise RemoteDownloadError("Remote HTTP client is not initialized")
 
@@ -354,7 +363,6 @@ class RemoteMCPClient:
         descriptor, temporary_name = tempfile.mkstemp(
             prefix=".fm3d-download-", suffix=".part", dir=path.parent
         )
-        origin = f"{parsed.scheme}://{parsed.netloc}"
         total_bytes = 0
         content_length: int | None = None
         digest = hashlib.sha256()
@@ -370,7 +378,7 @@ class RemoteMCPClient:
             with os.fdopen(descriptor, "wb") as output:
                 async with self._http_client.stream(
                     "GET",
-                    f"{origin}{download_path}",
+                    full_url,
                     headers={"Authorization": ""},
                     timeout=timeout,
                 ) as response:
