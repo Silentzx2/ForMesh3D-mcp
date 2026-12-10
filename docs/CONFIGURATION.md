@@ -4,9 +4,10 @@
 
 Run `fm3d --setup`. The wizard validates the remote MCP endpoint, verifies the personal bearer token by initializing an MCP session and listing tools, then stores the endpoint and token separately.
 
-- **Endpoint**: `config.json` in the per-user ForMesh3D config directory (`~/.config/formesh3d/`).
-- **Token**: operating-system keyring, or a `token` file in the same config directory when no keyring backend exists.
-- **No token** is written to project files, shell history, MCP client JSON, or logs.
+- **Endpoint and token**: `~/.config/formesh3d/.env`, written atomically with owner-only permissions (`0600` on POSIX).
+- Process environment variables override the values in `.env`.
+- Older OS-keyring and token-file credentials remain a fallback for existing installations.
+- The token is never written to project files, shell history, MCP client JSON, or logs.
 
 ### Platform stores supported by Python Keyring
 
@@ -45,7 +46,7 @@ fm3d --setup --endpoint https://host/mcp --token <TOKEN> --agent claude
 
 ## Environment overrides
 
-Environment variables may override stored settings for managed deployments. They are read from the process environment only; the bridge does not search `.env` files. When `FORMESH_MCP_URL` is set, the local `config.json` file is not read.
+Environment variables override values in the per-user `.env` file. The bridge reads the process environment first, then the `.env` file. The legacy `config.json` endpoint setting is retained only as a compatibility fallback when no endpoint is present in either source.
 
 | Name | Default | Constraints |
 |---|---:|---|
@@ -66,6 +67,10 @@ HTTPS is required for non-loopback endpoints. Plain HTTP is accepted only for lo
 ## Direct file uploads
 
 The bridge accepts an absolute local path or a `file://` URI. An attachment is supported when the MCP host exposes it as a readable local file. The bridge sends only filename, file type, byte count and optional workspace ID through MCP; it streams file bytes directly over HTTPS using a short-lived, single-use backend ticket. The backend enforces 50 MiB image and 200 MiB mesh limits.
+
+## Asset downloads
+
+Downloads use the existing backend route. The bridge verifies the declared byte count, Content-Length when present, and SHA-256 when returned in asset metadata. It refuses to overwrite an existing local destination and removes incomplete temporary files. The bridge enforces a 2 GiB maximum streamed download. The download endpoint itself does not require the MCP bearer token; the bridge deliberately does not forward that token to this route.
 
 ## Local file permissions
 
@@ -93,10 +98,10 @@ An MCP client cancellation does not necessarily cancel a remote GPU job. Use the
 
 | File | Purpose | Permissions |
 |---|---|---|
-| `~/.config/formesh3d/config.json` | Endpoint URL + metadata | `0600` |
-| `~/.config/formesh3d/.env` | Optional manual overrides | `0600` |
-| `~/.config/formesh3d/token` | Keyring fallback (headless) | `0600` |
-| OS keyring | Primary token store | OS-managed |
+| `~/.config/formesh3d/.env` | Primary endpoint + token store | `0600` |
+| `~/.config/formesh3d/config.json` | Legacy endpoint fallback | `0600` |
+| `~/.config/formesh3d/token` | Legacy token fallback | `0600` |
+| OS keyring | Legacy token fallback | OS-managed |
 
 ### Verifying setup
 
@@ -112,4 +117,4 @@ fm3d --status
 # }
 ```
 
-`token_source` values: `keyring`, `token_file`, `env`, `none`.
+`token_source` values: `env`, `env_file`, `legacy_store`, `none`.

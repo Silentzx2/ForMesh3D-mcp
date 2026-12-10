@@ -27,6 +27,7 @@ from config import (
     data_dir,
     env_file,
     load_settings,
+    read_token,
     save_env,
     stored_env,
     validate_endpoint,
@@ -201,26 +202,6 @@ def _ask_token(current_token: str | None = None) -> str:
     return validate_token(_masked_input("  Personal ForMesh3D MCP token (hidden): "))
 
 
-def _save_credentials(endpoint: str, token: str) -> None:
-    """Update .env file with endpoint and token, preserving old values on failure."""
-    previous_endpoint = _endpoint_from_settings()
-    previous_token = _token_from_settings()
-    try:
-        save_env(endpoint=endpoint, token=token)
-    except BaseException:
-        try:
-            if previous_endpoint is None and previous_token is None:
-                # Remove .env file if it was newly created
-                env_file().unlink(missing_ok=True)
-            else:
-                save_env(endpoint=previous_endpoint, token=previous_token)
-        except Exception as rollback_error:
-            logging.getLogger(__name__).error(
-                "Could not roll back the OS keyring update (%s)", type(rollback_error).__name__
-            )
-        raise
-
-
 def _endpoint_from_settings() -> str:
     endpoint = os.getenv("FORMESH_MCP_URL", "").strip() or stored_env("FORMESH_MCP_URL").strip()
     if not endpoint:
@@ -330,18 +311,22 @@ def run_status() -> int:
         or stored_env("FORMESH_MCP_URL").strip()
         or load_settings().get("endpoint", "")
     )
-    env_token = bool(os.getenv("FORMESH_MCP_TOKEN") or stored_env("FORMESH_MCP_TOKEN"))
-    stored_token = None if env_token else read_token()
-    if env_token:
+    process_token = os.getenv("FORMESH_MCP_TOKEN", "").strip()
+    env_file_token = stored_env("FORMESH_MCP_TOKEN")
+    legacy_token = None if process_token or env_file_token else read_token()
+    if process_token:
         token_source = "env"
-    elif stored_token:
-        token_source = "file"
+    elif env_file_token:
+        token_source = "env_file"
+    elif legacy_token:
+        token_source = "legacy_store"
     else:
         token_source = "none"
+    has_token = bool(process_token or env_file_token or legacy_token)
     print(
         json.dumps(
             {
-                "configured": bool(endpoint and (env_token or stored_token)),
+                "configured": bool(endpoint and has_token),
                 "endpoint": endpoint,
                 "token_source": token_source,
                 "env_file": str(env_file()),
