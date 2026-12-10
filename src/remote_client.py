@@ -3,10 +3,15 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
+import os
+import tempfile
 from contextlib import AsyncExitStack
 from enum import Enum
+from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import httpx2
 from mcp import Client
@@ -14,9 +19,10 @@ from mcp.client.streamable_http import streamable_http_client
 from mcp.types import CallToolResult, ListToolsResult
 
 from config import BridgeConfig
-from errors import RemoteConnectionError
+from errors import RemoteConnectionError, RemoteDownloadError, RemoteUploadError
 
 logger = logging.getLogger(__name__)
+FILE_TRANSFER_CHUNK_SIZE = 8 * 1024 * 1024
 
 
 class SessionState(Enum):
@@ -201,6 +207,188 @@ class RemoteMCPClient:
             # Reconnect only before a later operation; never replay this call.
             self._state = SessionState.RECONNECT_REQUIRED
             raise
+
+    async def upload_file(
+        self,
+        *,
+        upload_path: str,
+        upload_token: str,
+        local_path: Any,
+        expected_size: int,
+    ) -> dict[str, Any]:
+        """Stream one local file directly to the same-origin HTTPS upload endpoint."""
+        parsed = urlsplit(self._config.remote_url)
+        if parsed.scheme != "https" and parsed.hostname not in {
+            "localhost", "127.0.0.1", "::1"
+        }:
+            raise RemoteUploadError("Direct file upload requires HTTPS")
+        if (
+            not upload_path.startswith("/api/v1/file-upload/direct/")
+            or "?" in upload_path
+            or "#" in upload_path
+            or ".." in upload_path
+        ):
+            raise RemoteUploadError("Backend returned an invalid direct-upload path")
+        if self._http_client is None:
+            raise RemoteUploadError("Remote HTTP client is not initialized")
+
+        path = Path(local_path)
+        current_size = path.stat().st_size
+        if current_size != expected_size or expected_size <= 0:
+            raise RemoteUploadError(
+                "Local file changed after upload authorization; start a new upload"
+            )
+
+        async def file_chunks():
+            with path.open("rb") as handle:
+                while chunk := await asyncio.to_thread(handle.read, FILE_TRANSFER_CHUNK_SIZE):
+                    yield chunk
+
+        origin = f"{parsed.scheme}://{parsed.netloc}"
+        timeout = httpx2.Timeout(
+            connect=self._config.connect_timeout,
+            read=max(self._config.read_timeout, self._config.upload_timeout_seconds),
+            write=self._config.upload_timeout_seconds,
+            pool=self._config.connect_timeout,
+        )
+        try:
+            async with self._http_client.stream(
+                "PUT",
+                f"{origin}{upload_path}",
+                headers={
+                    "Authorization": f"Bearer {upload_token}",
+                    "Accept": "application/json",
+                    "Content-Type": "application/octet-stream",
+                    "Content-Length": str(expected_size),
+                },
+                content=file_chunks(),
+                timeout=timeout,
+            ) as response:
+                body = bytearray()
+                async for chunk in response.aiter_bytes():
+                    if len(body) + len(chunk) > 64 * 1024:
+                        raise RemoteUploadError("ForMesh3D returned an oversized upload response")
+                    body.extend(chunk)
+                try:
+                    payload = json.loads(body) if body else {}
+                except ValueError as exc:
+                    raise RemoteUploadError("ForMesh3D returned invalid JSON after upload") from exc
+                if response.is_error:
+                    detail = payload.get("detail") if isinstance(payload, dict) else None
+                    if (
+                        not isinstance(detail, str)
+                        or not detail.strip()
+                        or "/" in detail
+                        or "\\" in detail
+                    ):
+                        detail = f"backend rejected the upload (HTTP {response.status_code})"
+                    raise RemoteUploadError(detail[:400])
+                if not isinstance(payload, dict):
+                    raise RemoteUploadError("ForMesh3D returned an invalid upload response")
+                return payload
+        except asyncio.CancelledError:
+            raise
+        except RemoteUploadError:
+            raise
+        except (httpx2.HTTPError, OSError, TimeoutError) as exc:
+            raise RemoteUploadError(
+                "Direct upload connection failed or timed out; its status may be unknown. "
+                "Check the workspace before retrying."
+            ) from exc
+
+    async def download_file(
+        self,
+        *,
+        download_path: str,
+        local_path: Any,
+    ) -> tuple[int, str]:
+        """Stream a same-origin backend asset route to a local file in 8 MiB chunks."""
+        parsed = urlsplit(self._config.remote_url)
+        if parsed.scheme != "https" and parsed.hostname not in {
+            "localhost",
+            "127.0.0.1",
+            "::1",
+        }:
+            raise RemoteDownloadError("Direct file download requires HTTPS")
+        if (
+            not download_path.startswith("/api/v1/file-upload/download/")
+            or "?" in download_path
+            or "#" in download_path
+            or ".." in download_path
+        ):
+            raise RemoteDownloadError("ForMesh3D returned an invalid download path")
+        if self._http_client is None:
+            raise RemoteDownloadError("Remote HTTP client is not initialized")
+
+        path = Path(local_path)
+        if not path.parent.is_dir() or (path.exists() and not path.is_file()):
+            raise RemoteDownloadError(
+                "Download destination must be a file in an existing directory"
+            )
+
+        descriptor, temporary_name = tempfile.mkstemp(
+            prefix=".fm3d-download-", suffix=".part", dir=path.parent
+        )
+        origin = f"{parsed.scheme}://{parsed.netloc}"
+        total_bytes = 0
+        content_type = "application/octet-stream"
+        buffer = bytearray()
+        timeout = httpx2.Timeout(
+            connect=self._config.connect_timeout,
+            read=self._config.read_timeout,
+            write=self._config.connect_timeout,
+            pool=self._config.connect_timeout,
+        )
+        try:
+            with os.fdopen(descriptor, "wb") as output:
+                async with self._http_client.stream(
+                    "GET", f"{origin}{download_path}", timeout=timeout
+                ) as response:
+                    if not 200 <= response.status_code < 300:
+                        body_size = 0
+                        async for chunk in response.aiter_bytes():
+                            body_size += len(chunk)
+                            if body_size >= 64 * 1024:
+                                break
+                        raise RemoteDownloadError(
+                            f"ForMesh3D rejected the download (HTTP {response.status_code})"
+                        )
+                    content_type = response.headers.get(
+                        "content-type", "application/octet-stream"
+                    ).split(";", 1)[0]
+                    async for chunk in response.aiter_bytes():
+                        if not chunk:
+                            continue
+                        view = memoryview(chunk)
+                        offset = 0
+                        while offset < len(view):
+                            available = FILE_TRANSFER_CHUNK_SIZE - len(buffer)
+                            end = min(offset + available, len(view))
+                            buffer.extend(view[offset:end])
+                            offset = end
+                            if len(buffer) == FILE_TRANSFER_CHUNK_SIZE:
+                                output.write(buffer)
+                                total_bytes += len(buffer)
+                                buffer.clear()
+                    if buffer:
+                        output.write(buffer)
+                        total_bytes += len(buffer)
+
+            os.replace(temporary_name, path)
+            return total_bytes, content_type
+        except asyncio.CancelledError:
+            raise
+        except RemoteDownloadError:
+            raise
+        except (httpx2.HTTPError, OSError, TimeoutError) as exc:
+            raise RemoteDownloadError(
+                "File download failed or timed out; the incomplete file was removed."
+            ) from exc
+        finally:
+            try:
+                os.unlink(temporary_name)
+            except FileNotFoundError:
+                pass
 
     async def __aexit__(self, exc_type: Any, exc: Any, traceback: Any) -> None:
         try:

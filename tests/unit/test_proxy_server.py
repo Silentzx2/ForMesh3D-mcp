@@ -9,7 +9,12 @@ from mcp import Client
 from mcp.types import CallToolResult, ListToolsResult, TextContent, Tool
 
 from config import BridgeConfig
-from proxy_server import normalize_remote_result, build_proxy_server
+from proxy_server import (
+    _resolve_local_download_path,
+    _resolve_local_upload_path,
+    build_proxy_server,
+    normalize_remote_result,
+)
 from system_prompt import build_system_prompt
 from tools import RemoteToolRegistry
 
@@ -295,6 +300,7 @@ def test_live_tool_purpose_map_and_scenario_playbooks_are_catalog_scoped() -> No
         "get_resource_status",
         "get_workspace",
         "create_workspace",
+        "upload",
         "upload_image",
         "get_asset_metadata",
         "get_asset_thumbnail",
@@ -330,15 +336,102 @@ def test_live_tool_purpose_map_and_scenario_playbooks_are_catalog_scoped() -> No
     assert "Asset ID" in prompt
     assert "ask for a valid ID if none" in prompt
     assert "do not fabricate one" in prompt
-    assert "omit workspace_id; upload_image makes a new" in prompt
+    assert "omit workspace_id; upload makes a new" in prompt
+    assert "download_asset(file_id, destination_path)" in prompt
     assert prompt.endswith(json.dumps(tuple(sorted(names)), separators=(",", ":")) + "\n")
 
 
 def test_tool_purpose_map_and_scenarios_exclude_unavailable_tools() -> None:
-    prompt = build_system_prompt(["upload_image", "generate_mesh_tool"])
+    prompt = build_system_prompt(["upload", "generate_mesh_tool"])
 
-    assert "- upload_image:" in prompt
+    assert "- upload:" in prompt
     assert "- generate_mesh_tool:" in prompt
     assert "- get_workflow_run:" not in prompt
     assert "SCENARIO: IMAGE -> 3D MESH" not in prompt
     assert "SCENARIO PLAYBOOKS\nNo complete playbook" in prompt
+
+
+def test_local_upload_path_accepts_file_uri(tmp_path: Any) -> None:
+    source = tmp_path / "source.png"
+    source.write_bytes(b"image")
+    assert _resolve_local_upload_path(source.as_uri()) == source.resolve()
+
+
+def test_local_upload_path_rejects_remote_uri() -> None:
+    with pytest.raises(ValueError, match="Only local filesystem"):
+        _resolve_local_upload_path("https://example.test/image.png")
+
+
+def test_local_upload_path_rejects_directories(tmp_path: Any) -> None:
+    with pytest.raises(ValueError, match="regular file"):
+        _resolve_local_upload_path(str(tmp_path))
+
+
+def test_local_download_path_accepts_file_uri_and_rejects_remote_uri(tmp_path: Any) -> None:
+    destination = tmp_path / "scene.glb"
+    assert _resolve_local_download_path(destination.as_uri()) == destination.resolve()
+    with pytest.raises(ValueError, match="Only local filesystem"):
+        _resolve_local_download_path("https://example.test/scene.glb")
+
+
+@pytest.mark.asyncio
+async def test_download_asset_streams_to_local_destination(tmp_path: Any) -> None:
+    tool = Tool(
+        name="download_asset",
+        description="Download an asset by file_id.",
+        input_schema={
+            "type": "object",
+            "properties": {"file_id": {"type": "string"}},
+            "required": ["file_id"],
+        },
+    )
+
+    class FakeRemote:
+        def __init__(self) -> None:
+            self.calls: list[tuple[str, dict[str, Any]]] = []
+
+        async def list_tools(self, *, cursor: str | None = None) -> ListToolsResult:
+            return ListToolsResult(tools=[tool])
+
+        async def call_tool(self, name: str, arguments: dict[str, Any]) -> CallToolResult:
+            self.calls.append((name, arguments))
+            return CallToolResult(
+                content=[TextContent(type="text", text="download route ready")],
+                result_type="complete",
+                structured_content={
+                    "file_id": "file_123",
+                    "filename": "scene.glb",
+                    "download_url": "/api/v1/file-upload/download/file_123",
+                },
+            )
+
+        async def download_file(
+            self, *, download_path: str, local_path: Any
+        ) -> tuple[int, str]:
+            from pathlib import Path
+            assert download_path == "/api/v1/file-upload/download/file_123"
+            Path(local_path).write_bytes(b"mesh-data")
+            return len(b"mesh-data"), "model/gltf-binary"
+
+    remote = FakeRemote()
+    config = BridgeConfig(remote_url="https://example.test/mcp", token="t" * 48)
+    registry = RemoteToolRegistry(remote, cache_ttl=30)
+    await registry.refresh()
+    server = build_proxy_server(remote, registry, config)
+    destination = tmp_path / "scene.glb"
+
+    async with Client(server) as client:
+        listing = await client.list_tools()
+        download_tool = next(item for item in listing.tools if item.name == "download_asset")
+        assert download_tool.input_schema["required"] == ["file_id", "destination_path"]
+        result = await client.call_tool(
+            "download_asset",
+            {"file_id": "file_123", "destination_path": str(destination)},
+        )
+
+    assert remote.calls == [("download_asset", {"file_id": "file_123"})]
+    assert destination.read_bytes() == b"mesh-data"
+    assert result.is_error is False
+    assert isinstance(result.structured_content, dict)
+    assert result.structured_content["saved_to"] == str(destination.resolve())
+    assert result.structured_content["size_bytes"] == len(b"mesh-data")

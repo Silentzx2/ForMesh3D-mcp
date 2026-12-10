@@ -1,8 +1,7 @@
-"""Bridge compatibility tests against the 29-tool ForMesh3D/dev contract snapshot."""
+"""Bridge compatibility tests against the 30-tool ForMesh3D/dev contract snapshot."""
 
 from __future__ import annotations
 
-import base64
 import json
 from typing import Any
 
@@ -167,16 +166,31 @@ FORMESH3D_TOOLS: tuple[Tool, ...] = (
         },
     ),
     Tool(
-        name="upload_image",
-        description="Upload a bounded PNG/JPEG/WebP image through the existing file-upload API.",
+        name="upload",
+        description="Create a short-lived direct HTTPS upload ticket from file metadata.",
         input_schema={
             "type": "object",
             "properties": {
                 "filename": {"type": "string"},
-                "image_base64": {"type": "string"},
+                "file_type": {"type": "string"},
+                "file_size_bytes": {"type": "integer"},
                 "workspace_id": {"type": ["string", "null"]},
             },
-            "required": ["filename", "image_base64"],
+            "required": ["filename", "file_type", "file_size_bytes"],
+        },
+    ),
+    Tool(
+        name="upload_image",
+        description="Deprecated compatibility alias for upload; use upload instead.",
+        input_schema={
+            "type": "object",
+            "properties": {
+                "filename": {"type": "string"},
+                "file_type": {"type": "string"},
+                "file_size_bytes": {"type": "integer"},
+                "workspace_id": {"type": ["string", "null"]},
+            },
+            "required": ["filename", "file_type", "file_size_bytes"],
         },
     ),
     Tool(
@@ -199,10 +213,7 @@ FORMESH3D_TOOLS: tuple[Tool, ...] = (
     ),
     Tool(
         name="download_asset",
-        description=(
-            "Download an asset only when it is at most 10 MiB; "
-            "larger files need an external download path."
-        ),
+        description="Return the existing backend download route for any available asset.",
         input_schema={
             "type": "object",
             "properties": {"file_id": {"type": "string"}},
@@ -336,6 +347,12 @@ class MockForMesh3DRemote:
 
     async def call_tool(self, name: str, arguments: dict[str, Any]) -> Any:
         self.calls.append((name, arguments))
+        if name in {"upload", "upload_image"}:
+            return FastMCP3Result({
+                "upload_path": "/api/v1/file-upload/direct/" + "a" * 32,
+                "upload_token": "ticket-secret",
+                "file_size_bytes": arguments["file_size_bytes"],
+            })
         if name == "backend_health":
             return FastMCP3Result({"status": "healthy"})
         if name == "get_resource_status":
@@ -353,15 +370,13 @@ class MockForMesh3DRemote:
                 }
             )
         if name == "download_asset":
-            # 10 MiB binary -> ~13.33 MiB Base64 -> ~26.7 MiB JSON (text + structured).
-            raw = b"\x00" * (10 * 1024 * 1024)
+            file_id = arguments["file_id"]
             return FastMCP3Result(
                 {
-                    "file_id": arguments["file_id"],
+                    "file_id": file_id,
                     "filename": "mesh.glb",
-                    "content_type": "model/gltf-binary",
-                    "size_bytes": len(raw),
-                    "data_base64": base64.b64encode(raw).decode("ascii"),
+                    "download_url": f"/api/v1/file-upload/download/{file_id}",
+                    "file_size_mb": 0.01,
                 }
             )
         if name == "get_job_status":
@@ -376,9 +391,26 @@ class MockForMesh3DRemote:
             return FastMCP3Result({"file_id": "file_generated", "workspace_id": arguments["workspace_id"]})
         raise AssertionError(f"Unexpected tool call: {name}")
 
+    async def upload_file(
+        self, *, upload_path: str, upload_token: str, local_path: Any, expected_size: int
+    ) -> dict[str, Any]:
+        from pathlib import Path
+        assert upload_path.startswith("/api/v1/file-upload/direct/")
+        assert upload_token == "ticket-secret"
+        assert Path(local_path).stat().st_size == expected_size
+        return {"file_id": "asset_uploaded", "asset_id": "asset_uploaded", "workspace_id": "ws_alpha"}
+
+    async def download_file(
+        self, *, download_path: str, local_path: Any
+    ) -> tuple[int, str]:
+        from pathlib import Path
+        assert download_path.startswith("/api/v1/file-upload/download/")
+        Path(local_path).write_bytes(b"mesh-binary")
+        return len(b"mesh-binary"), "model/gltf-binary"
+
 
 @pytest.mark.asyncio
-async def test_all_29_formesh3d_tools_are_discovered_and_forwarded() -> None:
+async def test_all_30_formesh3d_tools_are_discovered_and_forwarded(tmp_path: Any) -> None:
     remote = MockForMesh3DRemote()
     cfg = BridgeConfig(remote_url="https://studio.example/mcp", token="t" * 48)
     registry = RemoteToolRegistry(remote, cache_ttl=30)
@@ -387,7 +419,7 @@ async def test_all_29_formesh3d_tools_are_discovered_and_forwarded() -> None:
 
     async with Client(server) as client:
         listing = await client.list_tools()
-        assert len(listing.tools) == 29
+        assert len(listing.tools) == 30
         assert {item.name for item in listing.tools} == {t.name for t in FORMESH3D_TOOLS}
 
         by_name = {tool.name: tool for tool in listing.tools}
@@ -408,6 +440,35 @@ async def test_all_29_formesh3d_tools_are_discovered_and_forwarded() -> None:
         assert "checkpoint" not in motion
         for remote_tool in listing.tools:
             assert "available_vram_mb" not in remote_tool.input_schema.get("properties", {})
+
+        upload_tool = by_name["upload"]
+        legacy_upload_tool = by_name["upload_image"]
+        assert upload_tool.input_schema["required"] == ["file_path"]
+        assert legacy_upload_tool.input_schema["required"] == ["file_path"]
+        assert by_name["download_asset"].input_schema["required"] == ["file_id", "destination_path"]
+        source = tmp_path / "source.glb"
+        source.write_bytes(b"glTF-mesh")
+        upload_args = {"file_path": str(source), "workspace_id": "ws_alpha"}
+        uploaded = await client.call_tool("upload", upload_args)
+        assert uploaded.is_error is False
+        assert uploaded.structured_content == {
+            "file_id": "asset_uploaded",
+            "asset_id": "asset_uploaded",
+            "workspace_id": "ws_alpha",
+        }
+        assert remote.calls[-1] == ("upload", {
+            "filename": "source.glb", "file_type": "mesh",
+            "file_size_bytes": source.stat().st_size, "workspace_id": "ws_alpha",
+        })
+
+        legacy_uploaded = await client.call_tool(
+            "upload_image",
+            {"file_path": source.as_uri(), "workspace_id": "ws_alpha"},
+        )
+        assert legacy_uploaded.is_error is False
+        assert legacy_uploaded.structured_content == uploaded.structured_content
+        assert remote.calls[-1][0] == "upload"
+        assert remote.calls[-1][1]["filename"] == "source.glb"
 
         health = await client.call_tool("backend_health", {})
         assert health.is_error is False
@@ -453,16 +514,22 @@ async def test_all_29_formesh3d_tools_are_discovered_and_forwarded() -> None:
 
 
 @pytest.mark.asyncio
-async def test_10mib_download_asset_fits_default_32mib_forwarding_limit() -> None:
+async def test_download_asset_streams_to_local_destination(tmp_path: Any) -> None:
     remote = MockForMesh3DRemote()
     cfg = BridgeConfig(remote_url="https://studio.example/mcp", token="t" * 48)
     registry = RemoteToolRegistry(remote, cache_ttl=30)
     await registry.refresh()
     server = build_proxy_server(remote, registry, cfg)
+    destination = tmp_path / "mesh.glb"
 
     async with Client(server) as client:
-        result = await client.call_tool("download_asset", {"file_id": "file_10mb"})
+        result = await client.call_tool(
+            "download_asset",
+            {"file_id": "file_10mb", "destination_path": str(destination)},
+        )
 
     assert result.is_error is False
+    assert destination.read_bytes() == b"mesh-binary"
     assert isinstance(result.structured_content, dict)
-    assert result.structured_content["size_bytes"] == 10 * 1024 * 1024
+    assert result.structured_content["size_bytes"] == len(b"mesh-binary")
+    assert result.structured_content["saved_to"] == str(destination.resolve())

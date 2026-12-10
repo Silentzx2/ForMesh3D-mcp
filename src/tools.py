@@ -45,6 +45,34 @@ def known_wire_keys(model_type: Any) -> set[str]:
     return keys
 
 
+_LOCAL_UPLOAD_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "file_path": {
+            "type": "string",
+            "description": (
+                "Absolute local path or file:// URI for a file accessible to this MCP client, "
+                "including a locally materialized attachment."
+            ),
+        },
+        "workspace_id": {"type": ["string", "null"]},
+    },
+    "required": ["file_path"],
+}
+
+_LOCAL_DOWNLOAD_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "file_id": {"type": "string"},
+        "destination_path": {
+            "type": "string",
+            "description": "Local destination path or file:// URI; parent directory must exist.",
+        },
+    },
+    "required": ["file_id", "destination_path"],
+}
+
+
 def _normalize_tool(remote_tool: Any) -> Tool:
     payload = dump_wire_payload(remote_tool, error_cls=RemoteCatalogError, label="tool definition")
     unknown_keys = set(payload) - known_wire_keys(Tool)
@@ -61,6 +89,22 @@ def _normalize_tool(remote_tool: Any) -> Tool:
         ) from exc
     if not tool.name.strip():
         raise RemoteCatalogError("Remote MCP returned an incomplete tool definition")
+    if tool.name in {"upload", "upload_image"}:
+        tool = tool.model_copy(update={
+            "description": (
+                "Upload an image or mesh from a local file path or file:// attachment URI. "
+                "The bridge streams bytes directly over HTTPS; bytes are not sent in MCP arguments."
+            ),
+            "input_schema": _LOCAL_UPLOAD_SCHEMA,
+        })
+    if tool.name == "download_asset":
+        tool = tool.model_copy(update={
+            "description": (
+                "Download an asset to a local destination_path. The bridge streams bytes "
+                "directly over HTTPS in 8 MiB chunks; file bytes are not sent through MCP."
+            ),
+            "input_schema": _LOCAL_DOWNLOAD_SCHEMA,
+        })
     if tool.input_schema.get("type") != "object":
         raise RemoteCatalogError(f"Remote tool {tool.name!r} has a non-object input schema")
     return tool

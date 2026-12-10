@@ -80,7 +80,7 @@ Native compilation can reduce Python startup/import overhead; it **cannot** redu
 - **Bounded concurrency**: default 8 simultaneous remote calls, configurable via `FORMESH_MCP_MAX_CONCURRENT_CALLS`.
 - **No automatic replay**: after a timeout or disconnect, the bridge does not replay the tool call because a remote state-changing operation may already have been accepted. The caller must check the ForMesh3D job/workspace state before retrying.
 - **Schema fidelity**: unsupported remote schema/result fields fail visibly rather than being silently discarded. The bridge validates the remote `CallToolResult` against the MCP SDK's typed model.
-- **Payload limits**: configurable `max_argument_bytes` (default 4 MiB, matching ForMesh3D's 2 MiB Base64 / 4 MiB body cap) and `max_result_bytes` (default 32 MiB, accommodating ForMesh3D's 10 MiB `download_asset` Base64 + structured result).
+- **Payload limits**: configurable `max_argument_bytes` (default 4 MiB) and `max_result_bytes` (default 32 MiB, retained for the 5 MiB Base64 thumbnail result). Asset downloads bypass MCP result payloads and stream directly to local disk over HTTPS in 8 MiB chunks. The existing backend route has no per-download ticket or MCP bearer check; keep it behind the trusted HTTPS reverse proxy.
 
 ## Non-goals
 

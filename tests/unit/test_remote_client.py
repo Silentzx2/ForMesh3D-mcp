@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import AsyncIterator
 from typing import Any
 
 import httpx2
@@ -300,3 +301,141 @@ async def test_http_client_entry_cancellation_resets_session_state(
     assert client._http_client is None
     assert client._session_stack is None
     assert client._client is None
+
+
+@pytest.mark.asyncio
+async def test_direct_upload_streams_file_with_single_use_ticket(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Any
+) -> None:
+    captured: dict[str, Any] = {}
+
+    class FakeResponse:
+        status_code = 200
+        is_error = False
+
+        async def aiter_bytes(self):
+            yield b'{"file_id":"f1","asset_id":"a1","workspace_id":"w1"}'
+
+    class StreamContext:
+        async def __aenter__(self):
+            async for chunk in captured["content"]:
+                captured["chunk_sizes"].append(len(chunk))
+                captured["body"].extend(chunk)
+            return FakeResponse()
+
+        async def __aexit__(self, *_args: Any) -> None:
+            return None
+
+    class FakeAsyncClient:
+        def __init__(self, **_kwargs: Any) -> None:
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args: Any) -> None:
+            return None
+
+        def stream(self, method: str, url: str, **kwargs: Any):
+            captured.update(kwargs)
+            captured["method"] = method
+            captured["url"] = url
+            captured["body"] = bytearray()
+            captured["chunk_sizes"] = []
+            return StreamContext()
+
+    class FakeClient:
+        def __init__(self, _transport: Any, *, read_timeout_seconds: float) -> None:
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args: Any) -> None:
+            return None
+
+    monkeypatch.setattr(remote_client.httpx2, "AsyncClient", FakeAsyncClient)
+    monkeypatch.setattr(remote_client, "Client", FakeClient)
+    monkeypatch.setattr(remote_client, "streamable_http_client", lambda *_a, **_kw: object())
+
+    source = tmp_path / "model.glb"
+    source.write_bytes(b"x" * (remote_client.FILE_TRANSFER_CHUNK_SIZE + 3))
+    async with RemoteMCPClient(_make_config()) as client:
+        result = await client.upload_file(
+            upload_path="/api/v1/file-upload/direct/" + "a" * 32,
+            upload_token="one-time-ticket",
+            local_path=source,
+            expected_size=source.stat().st_size,
+        )
+
+    assert result["asset_id"] == "a1"
+    assert captured["method"] == "PUT"
+    assert captured["url"] == "https://studio.example/api/v1/file-upload/direct/" + "a" * 32
+    assert captured["headers"]["Authorization"] == "Bearer one-time-ticket"
+    assert captured["headers"]["Content-Length"] == str(source.stat().st_size)
+    assert captured["chunk_sizes"] == [remote_client.FILE_TRANSFER_CHUNK_SIZE, 3]
+    assert bytes(captured["body"]) == source.read_bytes()
+
+
+@pytest.mark.asyncio
+async def test_download_streams_to_local_file_in_8mib_chunks(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Any
+) -> None:
+    captured: dict[str, Any] = {}
+    payload = b"m" * (remote_client.FILE_TRANSFER_CHUNK_SIZE + 7)
+
+    class FakeResponse:
+        status_code = 200
+        headers = {"content-type": "model/gltf-binary"}
+
+        async def aiter_bytes(self) -> AsyncIterator[bytes]:
+            yield payload
+
+    class StreamContext:
+        async def __aenter__(self) -> FakeResponse:
+            return FakeResponse()
+
+        async def __aexit__(self, *_args: Any) -> None:
+            return None
+
+    class FakeAsyncClient:
+        def __init__(self, **_kwargs: Any) -> None:
+            pass
+
+        async def __aenter__(self) -> FakeAsyncClient:
+            return self
+
+        async def __aexit__(self, *_args: Any) -> None:
+            return None
+
+        def stream(self, method: str, url: str, **kwargs: Any) -> StreamContext:
+            captured.update(method=method, url=url, kwargs=kwargs)
+            return StreamContext()
+
+    class FakeClient:
+        def __init__(self, _transport: Any, *, read_timeout_seconds: float) -> None:
+            pass
+
+        async def __aenter__(self) -> FakeClient:
+            return self
+
+        async def __aexit__(self, *_args: Any) -> None:
+            return None
+
+    monkeypatch.setattr(remote_client.httpx2, "AsyncClient", FakeAsyncClient)
+    monkeypatch.setattr(remote_client, "Client", FakeClient)
+    monkeypatch.setattr(remote_client, "streamable_http_client", lambda *_a, **_kw: object())
+
+    destination = tmp_path / "scene.glb"
+    async with RemoteMCPClient(_make_config()) as client:
+        size_bytes, content_type = await client.download_file(
+            download_path="/api/v1/file-upload/download/file_123",
+            local_path=destination,
+        )
+
+    assert captured["method"] == "GET"
+    assert captured["url"] == "https://studio.example/api/v1/file-upload/download/file_123"
+    assert size_bytes == len(payload)
+    assert content_type == "model/gltf-binary"
+    assert destination.read_bytes() == payload
+    assert {path.name for path in tmp_path.iterdir()} == {"scene.glb"}

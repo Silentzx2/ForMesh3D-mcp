@@ -53,14 +53,19 @@ Environment variables may override stored settings for managed deployments. They
 | `FORMESH_MCP_TOKEN` | saved OS-keyring token | Personal token, at least 32 characters with no whitespace or control characters. |
 | `FORMESH_MCP_CONNECT_TIMEOUT` | `30` seconds | `(0, 300]` |
 | `FORMESH_MCP_READ_TIMEOUT` | `300` seconds | `(0, 3600]` |
+| `FORMESH_MCP_UPLOAD_TIMEOUT` | `1800` seconds | `(0, 7200]`; direct HTTPS file-transfer read/write timeout, including backend validation response time. |
 | `FORMESH_MCP_TOOL_CACHE_TTL` | `30` seconds | `(0, 3600]` |
 | `FORMESH_MCP_MAX_CONCURRENT_CALLS` | `8` | `1..128` |
-| `FORMESH_MCP_MAX_ARGUMENT_BYTES` | `4194304` (4 MiB) | `1..67108864` (matches ForMesh3D's 2 MiB Base64 image upload / 4 MiB body cap) |
-| `FORMESH_MCP_MAX_RESULT_BYTES` | `33554432` (32 MiB) | `1..134217728` (accommodates ForMesh3D's 10 MiB `download_asset` Base64 + structured result) |
-| `FORMESH_MCP_MAX_SSE_EVENT_SIZE` | `FORMESH_MCP_MAX_RESULT_BYTES` (32 MiB) | `1..134217728` (overrides MCP SDK's 1 MiB SSE event cap for thumbnails/downloads) |
+| `FORMESH_MCP_MAX_ARGUMENT_BYTES` | `4194304` (4 MiB) | `1..67108864`; upload/download arguments contain local paths and IDs/metadata, never file bytes. |
+| `FORMESH_MCP_MAX_RESULT_BYTES` | `33554432` (32 MiB) | `1..134217728` (keeps headroom for the 5 MiB Base64 thumbnail result) |
+| `FORMESH_MCP_MAX_SSE_EVENT_SIZE` | `FORMESH_MCP_MAX_RESULT_BYTES` (32 MiB) | `1..134217728` (overrides MCP SDK's 1 MiB SSE event cap for Base64 thumbnails) |
 | `FORMESH_MCP_LOG_LEVEL` | `WARNING` | `CRITICAL`, `ERROR`, `WARNING`, `INFO`, `DEBUG` |
 
 HTTPS is required for non-loopback endpoints. Plain HTTP is accepted only for localhost or loopback IP addresses during local development. The token is sent only in the HTTP `Authorization: Bearer` header, and HTTP redirects are restricted to same-origin via the MCP SDK (`follow_redirects=False` on `httpx2.AsyncClient`). Never use the backend-internal `P3D_API_KEY` here.
+
+## Direct file uploads
+
+The bridge accepts an absolute local path or a `file://` URI. An attachment is supported when the MCP host exposes it as a readable local file. The bridge sends only filename, file type, byte count and optional workspace ID through MCP; it streams file bytes directly over HTTPS using a short-lived, single-use backend ticket. The backend enforces 50 MiB image and 200 MiB mesh limits.
 
 ## Local file permissions
 

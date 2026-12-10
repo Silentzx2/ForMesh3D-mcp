@@ -147,3 +147,18 @@ async def test_tool_names_require_a_completed_catalog_and_are_canonical() -> Non
     await registry.refresh()
 
     assert registry.tool_names == ("alpha", "beta")
+
+
+@pytest.mark.asyncio
+async def test_download_asset_schema_is_adapted_to_local_destination() -> None:
+    class DownloadRemote:
+        async def list_tools(self, *, cursor: str | None = None) -> ListToolsResult:
+            return ListToolsResult(tools=[make_tool("download_asset")])
+
+    registry = RemoteToolRegistry(DownloadRemote(), cache_ttl=30)
+    await registry.refresh()
+    tool = await registry.resolve("download_asset")
+
+    assert tool is not None
+    assert tool.input_schema["required"] == ["file_id", "destination_path"]
+    assert set(tool.input_schema["properties"]) == {"file_id", "destination_path"}

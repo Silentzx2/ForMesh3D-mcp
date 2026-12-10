@@ -27,8 +27,7 @@ _KEYRING_MODULE_PREFIXES = (
     "keyring.backends.Windows",
     "keyring.backends.macOS",
 )
-# Align with ForMesh3D's 10 MiB download_asset cap: Base64 (~13.3 MiB) emitted in both
-# text content and structuredContent totals ~27 MiB, which exceeds MCP SDK's 1 MiB SSE default.
+# Keep headroom for the 5 MiB Base64 thumbnail result and its MCP response envelope.
 _DEFAULT_MAX_RESULT_BYTES = 32 * 1024 * 1024
 
 
@@ -335,6 +334,7 @@ class BridgeConfig:
     token: str = field(repr=False)
     connect_timeout: float = 30.0
     read_timeout: float = 300.0
+    upload_timeout_seconds: float = 1800.0
     tool_cache_ttl: float = 30.0
     max_concurrent_calls: int = 8
     max_argument_bytes: int = 4 * 1024 * 1024
@@ -375,6 +375,9 @@ class BridgeConfig:
             token=validate_token(token),
             connect_timeout=_positive_float("FORMESH_MCP_CONNECT_TIMEOUT", 30.0, maximum=300.0),
             read_timeout=_positive_float("FORMESH_MCP_READ_TIMEOUT", 300.0, maximum=3600.0),
+            upload_timeout_seconds=_positive_float(
+                "FORMESH_MCP_UPLOAD_TIMEOUT", 1800.0, maximum=7200.0
+            ),
             tool_cache_ttl=_positive_float("FORMESH_MCP_TOOL_CACHE_TTL", 30.0, maximum=3600.0),
             max_concurrent_calls=_positive_int("FORMESH_MCP_MAX_CONCURRENT_CALLS", 8, maximum=128),
             max_argument_bytes=_positive_int(

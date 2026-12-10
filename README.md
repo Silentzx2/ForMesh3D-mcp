@@ -4,7 +4,7 @@
 
 [![CI](https://github.com/Silentzx2/ForMesh3D-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/Silentzx2/ForMesh3D-mcp/actions/workflows/ci.yml)
 
-A fast local **STDIO MCP bridge** for your ForMesh3D server. It exposes the remote server's live tools to Cursor, Claude Code, VS Code and other MCP clients without copying backend logic, models, scheduler code or GPU workloads onto the user's machine.
+A fast local **STDIO MCP bridge** for your ForMesh3D server. It exposes the remote server's live tools to Cursor, Claude Code, VS Code and other MCP clients. File uploads and downloads are streamed directly between the local client and backend over HTTPS; backend models, scheduler code and GPU workloads remain remote.
 
 ## How it works
 
@@ -22,7 +22,7 @@ Cursor / Claude Code / VS Code / any MCP host
        Models · GPU · Jobs · Workspaces
 ```
 
-The bridge discovers the live remote tool catalog at startup. Tool names, arguments, schemas and results are forwarded from the ForMesh3D server; this project maintains **no second tool catalog** and contains **no domain logic**.
+The bridge discovers the live remote tool catalog at startup and forwards remote operations without duplicating backend logic. Upload and download have local adapters: MCP clients provide local file paths, while file bytes move directly over HTTPS rather than through MCP.
 
 ## Install
 
@@ -174,11 +174,27 @@ Add to the supported MCP configuration file:
 
 MCP client configuration formats can change. Confirm the current format in the [VS Code MCP configuration reference](https://code.visualstudio.com/docs/agents/reference/mcp-configuration) or the [Claude Code MCP documentation](https://code.claude.com/docs/en/mcp).
 
+## Image and mesh uploads
+
+The canonical `upload` tool accepts a local absolute file path or a `file://` URI. This supports ordinary filesystem files and attachments that the MCP host has materialized as local files. The host must provide a readable path/URI; raw file bytes are never placed in MCP tool arguments.
+
+The local bridge sends only filename, file type, byte count and optional workspace ID through MCP to request a short-lived, single-use upload ticket. It then streams the file directly to the backend using HTTPS `PUT` in 8 MiB chunks. The ticket is scoped to the declared file metadata and expires after five minutes. The bridge does not automatically retry an upload after a network failure because the backend may already have committed it.
+
+The backend enforces its existing limits: 50 MiB for images and 200 MiB for meshes. Oversized files are rejected with a compression/reduction instruction. The HTTPS reverse proxy must route `/api/v1/file-upload/direct/` to FastAPI on the same public origin as `/mcp`, allow request bodies up to at least 200 MiB, and use an upload timeout long enough for the transfer. For Nginx, configure `client_max_body_size 200m` and consider `proxy_request_buffering off` on this API location to avoid proxy-side full-body buffering. Supported image formats: PNG, JPEG, WebP, BMP, TIFF and TGA. Supported mesh formats: GLB, OBJ, FBX, PLY, STL, GLTF and USDZ. The deprecated `upload_image` name remains as an alias.
+
+Set `FORMESH_MCP_UPLOAD_TIMEOUT` to adjust the direct upload request read/write timeout, including backend validation response time (default 1800 seconds; maximum 7200 seconds).
+## Asset downloads
+
+The local bridge adapts `download_asset` to accept `file_id` and `destination_path` (a local path or `file://` URI). It calls the existing remote MCP tool to resolve the canonical backend download route, then streams the file over same-origin HTTPS in 8 MiB chunks directly to a temporary file beside the destination. On success, it atomically renames the temporary file to the requested destination; on failure, the partial file is removed.
+
+File bytes never pass through MCP JSON or Base64. The backend route is the existing relative download route, not a signed URL, and it has no per-download ticket or MCP bearer check. Keep the backend behind the same trusted HTTPS reverse proxy and treat `file_id` as access-bearing.
+
+
 ## Runtime behavior and safety
 
 - One reusable remote MCP session and HTTP connection pool per local process.
 - Dynamic `tools/list` discovery, remote pagination and a bounded in-memory catalog cache.
-- Remote tool schemas, metadata and structured result content are forwarded without a hand-maintained duplicate catalog.
+- Remote tool schemas, metadata and structured result content are forwarded without a hand-maintained duplicate catalog, except upload and download inputs are adapted locally to filesystem paths.
 - Concurrent calls are bounded; payload limits are enforced locally.
 - No automatic replay of a tool call after an ambiguous timeout or disconnect. Check the ForMesh3D job/workspace before retrying a call whose outcome may be unknown.
 - HTTPS is required for non-loopback endpoints. Plain HTTP is accepted only for local development.

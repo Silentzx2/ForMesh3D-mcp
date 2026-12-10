@@ -5,7 +5,11 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
+import stat
+from pathlib import Path
 from typing import Any
+from urllib.parse import unquote, urlsplit
 
 from mcp.server import Server, ServerRequestContext
 from mcp.types import (
@@ -18,9 +22,14 @@ from mcp.types import (
 )
 
 from config import BridgeConfig
-from errors import RemoteCatalogError, RemoteConnectionError
-from tools import RemoteToolRegistry, dump_wire_payload, known_wire_keys
+from errors import (
+    RemoteCatalogError,
+    RemoteConnectionError,
+    RemoteDownloadError,
+    RemoteUploadError,
+)
 from system_prompt import build_system_prompt
+from tools import RemoteToolRegistry, dump_wire_payload, known_wire_keys
 from version import __version__
 
 logger = logging.getLogger(__name__)
@@ -51,6 +60,166 @@ def normalize_remote_result(remote_result: Any) -> CallToolResult:
     # 2025-era servers (including ForMesh3D FastMCP 3.4.x) omit resultType; v2 expects complete.
     payload.setdefault("resultType", "complete")
     return CallToolResult.model_validate(payload)
+
+
+_IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".tiff", ".tga"}
+_MESH_EXTENSIONS = {".glb", ".obj", ".fbx", ".ply", ".stl", ".gltf", ".usdz"}
+
+
+def _resolve_local_file_path(
+    value: Any, *, field_name: str, must_exist: bool
+) -> Path:
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"{field_name} must be a non-empty local path or file:// URI")
+    raw = value.strip()
+    is_windows_drive_path = (
+        os.name == "nt"
+        and len(raw) >= 3
+        and raw[1] == ":"
+        and raw[2] in {"/", os.sep}
+    )
+    parsed = urlsplit(raw) if not is_windows_drive_path else None
+    if parsed is not None and parsed.scheme:
+        if parsed.scheme != "file" or parsed.netloc not in {"", "localhost"}:
+            raise ValueError("Only local filesystem paths and file:// URIs are supported")
+        if parsed.query or parsed.fragment:
+            raise ValueError("file:// URIs must not include a query or fragment")
+        raw = unquote(parsed.path)
+        if os.name == "nt" and len(raw) >= 3 and raw[0] == "/" and raw[2] == ":":
+            raw = raw[1:]
+    path = Path(raw).expanduser().resolve(strict=must_exist)
+    if must_exist:
+        file_stat = path.stat()
+        if not stat.S_ISREG(file_stat.st_mode):
+            raise ValueError("file_path must identify a regular file")
+        if file_stat.st_size <= 0:
+            raise ValueError("The selected file is empty")
+    elif not path.parent.is_dir() or (path.exists() and not path.is_file()):
+        raise ValueError("destination_path must be a file in an existing directory")
+    return path
+
+
+def _resolve_local_upload_path(value: Any) -> Path:
+    return _resolve_local_file_path(value, field_name="file_path", must_exist=True)
+
+
+def _resolve_local_download_path(value: Any) -> Path:
+    return _resolve_local_file_path(value, field_name="destination_path", must_exist=False)
+
+
+async def _upload_from_local_file(remote: Any, arguments: dict[str, Any]) -> CallToolResult:
+    if set(arguments) - {"file_path", "workspace_id"}:
+        raise ValueError("upload accepts only file_path and optional workspace_id")
+    path = _resolve_local_upload_path(arguments.get("file_path"))
+    file_stat = path.stat()
+    suffix = path.suffix.lower()
+    if suffix in _IMAGE_EXTENSIONS:
+        file_type = "image"
+    elif suffix in _MESH_EXTENSIONS:
+        file_type = "mesh"
+    else:
+        raise ValueError("Unsupported image or mesh extension")
+
+    workspace_id = arguments.get("workspace_id")
+    if workspace_id is not None and (
+        not isinstance(workspace_id, str) or not workspace_id.strip()
+    ):
+        raise ValueError("workspace_id must be a non-empty string when supplied")
+
+    metadata = {
+        "filename": path.name,
+        "file_type": file_type,
+        "file_size_bytes": file_stat.st_size,
+    }
+    if workspace_id is not None:
+        metadata["workspace_id"] = workspace_id
+
+    ticket_result = normalize_remote_result(await remote.call_tool("upload", metadata))
+    if ticket_result.is_error:
+        return ticket_result
+    ticket = ticket_result.structured_content
+    if not isinstance(ticket, dict):
+        raise RemoteUploadError("ForMesh3D returned an invalid upload ticket")
+    upload_path = ticket.get("upload_path")
+    upload_token = ticket.get("upload_token")
+    if ticket.get("file_size_bytes") != file_stat.st_size:
+        raise RemoteUploadError("ForMesh3D upload ticket size does not match the local file")
+    if (
+        not isinstance(upload_path, str)
+        or not upload_path.startswith("/api/v1/file-upload/direct/")
+        or "?" in upload_path
+        or "#" in upload_path
+        or ".." in upload_path
+        or not isinstance(upload_token, str)
+        or not upload_token
+    ):
+        raise RemoteUploadError("ForMesh3D returned an unsafe or incomplete upload ticket")
+
+    uploaded = await remote.upload_file(
+        upload_path=upload_path,
+        upload_token=upload_token,
+        local_path=path,
+        expected_size=file_stat.st_size,
+    )
+    if (
+        not isinstance(uploaded, dict)
+        or not uploaded.get("file_id")
+        or not uploaded.get("asset_id")
+        or not uploaded.get("workspace_id")
+    ):
+        raise RemoteUploadError("ForMesh3D returned an incomplete upload response")
+    return CallToolResult(
+        content=[TextContent(type="text", text=json.dumps(uploaded, ensure_ascii=False))],
+        result_type="complete",
+        structured_content=uploaded,
+    )
+
+
+async def _download_to_local_file(remote: Any, arguments: dict[str, Any]) -> CallToolResult:
+    if set(arguments) != {"file_id", "destination_path"}:
+        raise ValueError("download_asset accepts only file_id and destination_path")
+    file_id = arguments.get("file_id")
+    if not isinstance(file_id, str) or not file_id.strip():
+        raise ValueError("file_id must be a non-empty string")
+    destination = _resolve_local_download_path(arguments.get("destination_path"))
+
+    remote_result = normalize_remote_result(
+        await remote.call_tool("download_asset", {"file_id": file_id})
+    )
+    if remote_result.is_error:
+        return remote_result
+    metadata = remote_result.structured_content
+    expected_path = f"/api/v1/file-upload/download/{file_id}"
+    if (
+        not isinstance(metadata, dict)
+        or metadata.get("file_id") != file_id
+        or metadata.get("download_url") != expected_path
+    ):
+        raise RemoteDownloadError("ForMesh3D returned an invalid download route")
+
+    size_bytes, content_type = await remote.download_file(
+        download_path=expected_path,
+        local_path=destination,
+    )
+    filename = metadata.get("filename")
+    if not isinstance(filename, str) or not filename:
+        filename = destination.name
+    return CallToolResult(
+        content=[
+            TextContent(
+                type="text",
+                text=f"Saved {filename} ({size_bytes} bytes) to {destination}",
+            )
+        ],
+        result_type="complete",
+        structured_content={
+            "file_id": file_id,
+            "filename": filename,
+            "content_type": content_type,
+            "size_bytes": size_bytes,
+            "saved_to": str(destination),
+        },
+    )
 
 
 def build_proxy_server(
@@ -89,6 +258,62 @@ def build_proxy_server(
             return _safe_error(f"ForMesh3D does not currently expose a tool named {params.name!r}.")
 
         arguments = params.arguments or {}
+        if params.name in {"upload", "upload_image"}:
+            try:
+                argument_size = _json_size(arguments)
+            except (TypeError, ValueError):
+                return _safe_error("Upload arguments must contain valid JSON values.")
+            if argument_size > config.max_argument_bytes:
+                return _safe_error(
+                    f"Upload arguments exceed the local limit of {config.max_argument_bytes} bytes."
+                )
+            try:
+                async with semaphore:
+                    return await _upload_from_local_file(remote, arguments)
+            except asyncio.CancelledError:
+                raise
+            except (ValueError, RemoteUploadError) as exc:
+                return _safe_error(str(exc))
+            except OSError:
+                return _safe_error(
+                    "The local file could not be read. Verify the path and file permissions."
+                )
+            except Exception as exc:
+                logger.warning(
+                    "Direct upload failed (%s); server status may be unknown",
+                    type(exc).__name__,
+                )
+                return _safe_error(
+                    "Direct upload failed or timed out; its status may be unknown. "
+                    "Check the workspace before retrying. The bridge does not replay uploads."
+                )
+        if params.name == "download_asset":
+            try:
+                argument_size = _json_size(arguments)
+            except (TypeError, ValueError):
+                return _safe_error("Download arguments must contain valid JSON values.")
+            if argument_size > config.max_argument_bytes:
+                return _safe_error(
+                    f"Download arguments exceed the local limit of "
+                    f"{config.max_argument_bytes} bytes."
+                )
+            try:
+                async with semaphore:
+                    return await _download_to_local_file(remote, arguments)
+            except asyncio.CancelledError:
+                raise
+            except (ValueError, RemoteDownloadError) as exc:
+                return _safe_error(str(exc))
+            except OSError:
+                return _safe_error(
+                    "The download destination could not be written. Check the path and permissions."
+                )
+            except Exception as exc:
+                logger.warning("Direct download failed (%s)", type(exc).__name__)
+                return _safe_error(
+                    "Direct download failed or timed out; the incomplete file was removed. "
+                    "Check the connection and retry."
+                )
         try:
             argument_size = _json_size(arguments)
         except (TypeError, ValueError):
