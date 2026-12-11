@@ -462,3 +462,76 @@ async def test_download_does_not_overwrite_existing_file(tmp_path: Any) -> None:
         )
 
     assert destination.read_bytes() == b"keep-existing-content"
+
+
+
+@pytest.mark.parametrize(
+    ("size_delta", "digest_source", "error"),
+    [
+        (0, b"expected-different-content", "SHA-256"),
+        (1, b"integrity-payload", "byte count"),
+    ],
+)
+@pytest.mark.asyncio
+async def test_download_integrity_failure_never_publishes_file(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Any,
+    size_delta: int,
+    digest_source: bytes,
+    error: str,
+) -> None:
+    payload = b"integrity-payload"
+
+    class FakeResponse:
+        status_code = 200
+        headers = {"content-type": "model/gltf-binary"}
+
+        async def aiter_bytes(self) -> AsyncIterator[bytes]:
+            yield payload
+
+    class StreamContext:
+        async def __aenter__(self) -> FakeResponse:
+            return FakeResponse()
+
+        async def __aexit__(self, *_args: Any) -> None:
+            return None
+
+    class FakeAsyncClient:
+        def __init__(self, **_kwargs: Any) -> None:
+            pass
+
+        async def __aenter__(self) -> FakeAsyncClient:
+            return self
+
+        async def __aexit__(self, *_args: Any) -> None:
+            return None
+
+        def stream(self, *_args: Any, **_kwargs: Any) -> StreamContext:
+            return StreamContext()
+
+    class FakeClient:
+        def __init__(self, _transport: Any, *, read_timeout_seconds: float) -> None:
+            pass
+
+        async def __aenter__(self) -> FakeClient:
+            return self
+
+        async def __aexit__(self, *_args: Any) -> None:
+            return None
+
+    monkeypatch.setattr(remote_client.httpx2, "AsyncClient", FakeAsyncClient)
+    monkeypatch.setattr(remote_client, "Client", FakeClient)
+    monkeypatch.setattr(remote_client, "streamable_http_client", lambda *_a, **_kw: object())
+
+    destination = tmp_path / "corrupt.glb"
+    async with RemoteMCPClient(_make_config()) as client:
+        with pytest.raises(RemoteDownloadError, match=error):
+            await client.download_file(
+                download_path="/api/v1/file-upload/download/file_123",
+                local_path=destination,
+                expected_size=len(payload) + size_delta,
+                expected_sha256=hashlib.sha256(digest_source).hexdigest(),
+            )
+
+    assert not destination.exists()
+    assert list(tmp_path.glob(".fm3d-download-*.part")) == []

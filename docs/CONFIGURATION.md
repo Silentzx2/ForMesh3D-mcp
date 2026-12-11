@@ -70,7 +70,7 @@ The bridge accepts an absolute local path or a `file://` URI. An attachment is s
 
 ## Asset downloads
 
-Downloads use the existing backend route. The bridge accepts a relative route or an absolute URL from the server, keeps only the exact `/api/v1/file-upload/download/<file_id>` path, and fetches it from the configured MCP origin. It verifies the declared byte count, Content-Length when present, and SHA-256 when returned in asset metadata. It refuses to overwrite an existing local destination and removes incomplete temporary files. The bridge enforces a 2 GiB maximum streamed download. The download endpoint itself does not require the MCP bearer token; the bridge deliberately does not forward that token to this route.
+Downloads use the existing backend route. The bridge accepts a relative route or an absolute URL from the server, keeps only the exact `/api/v1/file-upload/download/<file_id>` path, and fetches it from the configured MCP origin. It requires and verifies the declared byte count and SHA-256, plus Content-Length when present. Missing or invalid integrity metadata rejects the download. It refuses to overwrite an existing local destination and removes incomplete temporary files. The bridge enforces a 2 GiB maximum streamed download. The download endpoint itself does not require the MCP bearer token; the bridge deliberately does not forward that token to this route.
 
 ## Local file permissions
 
