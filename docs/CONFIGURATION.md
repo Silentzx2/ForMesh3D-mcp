@@ -66,7 +66,7 @@ HTTPS is required for non-loopback endpoints. Plain HTTP is accepted only for lo
 
 ## Direct file uploads
 
-The bridge accepts an absolute local path or a `file://` URI. An attachment is supported when the MCP host exposes it as a readable local file. When the server exposes the metadata-based upload contract, the bridge sends only filename, file type, byte count and optional workspace ID through MCP, then streams file bytes directly over HTTPS using a short-lived, single-use backend ticket. When the server only exposes `upload(file_path)`, the bridge forwards the resolved local path, which requires the MCP server to share the bridge's filesystem. The backend enforces 50 MiB image and 200 MiB mesh limits.
+The bridge accepts an absolute local path or a `file://` URI. An attachment is supported when the MCP host exposes it as a readable local file. When the server exposes the metadata-based upload contract, the bridge sends only filename, file type, byte count and optional workspace ID through MCP, then streams file bytes directly over HTTPS using a short-lived, single-use backend ticket. When the server only exposes `upload(file_path)`, the bridge forwards the resolved local path only for a loopback MCP endpoint (same filesystem). A remote endpoint is refused so the local path is never leaked; such a server must expose a streamed upload route. The backend enforces 50 MiB image and 200 MiB mesh limits.
 
 ## Asset downloads
 

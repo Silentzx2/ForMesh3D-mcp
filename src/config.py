@@ -57,7 +57,7 @@ def _positive_int(name: str, default: int, *, maximum: int) -> int:
     return value
 
 
-def _is_loopback(host: str) -> bool:
+def is_loopback(host: str) -> bool:
     if host.lower() == "localhost":
         return True
     try:
@@ -83,7 +83,7 @@ def validate_endpoint(value: str) -> str:
         raise ConfigurationError("Endpoint must include its MCP path, normally /mcp")
     if port is not None and not 1 <= port <= 65535:
         raise ConfigurationError("Endpoint contains an invalid port")
-    if parsed.scheme == "http" and not _is_loopback(parsed.hostname):
+    if parsed.scheme == "http" and not is_loopback(parsed.hostname):
         raise ConfigurationError("Plain HTTP is allowed only for localhost/loopback development")
     if any(char.isspace() or ord(char) < 32 or ord(char) == 127 for char in value):
         raise ConfigurationError("Endpoint must not contain whitespace or control characters")

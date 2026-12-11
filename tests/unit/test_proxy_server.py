@@ -462,7 +462,6 @@ def test_download_route_accepts_relative_and_absolute_backend_urls() -> None:
     "download_url",
     (
         "http://user:pass@host/api/v1/file-upload/download/file_123",
-        "http://user:pass@host/api/v1/file-upload/download/file_123",
         "https://host/api/v1/file-upload/download/file_123?format=glb",
         "https://host/api/v1/file-upload/download/other",
         "/api/v1/file-upload/download/file_123/../../other",
@@ -510,7 +509,7 @@ async def test_upload_passes_local_path_when_remote_reads_file_path(tmp_path: An
     source = tmp_path / "image.png"
     source.write_bytes(b"image")
     remote = FakeRemote()
-    config = BridgeConfig(remote_url="https://example.test/mcp", token="t" * 48)
+    config = BridgeConfig(remote_url="http://127.0.0.1:7842/mcp", token="t" * 48)
     registry = RemoteToolRegistry(remote, cache_ttl=30)
     await registry.refresh()
     server = build_proxy_server(remote, registry, config)
@@ -524,3 +523,41 @@ async def test_upload_passes_local_path_when_remote_reads_file_path(tmp_path: An
     assert remote.calls == [
         ("upload", {"file_path": str(source.resolve()), "workspace_id": "ws_1"})
     ]
+
+
+async def test_upload_rejects_path_mode_for_remote_endpoint(tmp_path: Any) -> None:
+    tool = Tool(
+        name="upload",
+        description="Upload a server-local file.",
+        input_schema={
+            "type": "object",
+            "properties": {"file_path": {"type": "string"}},
+            "required": ["file_path"],
+        },
+    )
+
+    class FakeRemote:
+        def __init__(self) -> None:
+            self.calls: list[tuple[str, dict[str, Any]]] = []
+
+        async def list_tools(self, *, cursor: str | None = None) -> ListToolsResult:
+            return ListToolsResult(tools=[tool])
+
+        async def call_tool(self, name: str, arguments: dict[str, Any]) -> CallToolResult:
+            self.calls.append((name, arguments))
+            raise AssertionError("remote endpoint must not receive a local path")
+
+    source = tmp_path / "image.png"
+    source.write_bytes(b"image")
+    remote = FakeRemote()
+    config = BridgeConfig(remote_url="https://example.test/mcp", token="t" * 48)
+    registry = RemoteToolRegistry(remote, cache_ttl=30)
+    await registry.refresh()
+    server = build_proxy_server(remote, registry, config)
+
+    async with Client(server) as client:
+        result = await client.call_tool("upload", {"file_path": str(source)})
+
+    assert result.is_error is True
+    assert "loopback endpoint" in result.content[0].text
+    assert remote.calls == []

@@ -41,9 +41,11 @@ send it before calling.
 - create_workspace(workspace_id, name?) and get_workspace(workspace_id).
 - upload(file_path, workspace_id?): pass an absolute local filesystem path or
   file:// URI. The bridge streams bytes over HTTPS when the server supports
-  streamed uploads; path-only servers receive the local path and must share this
-  filesystem. Never pass Base64 or raw file bytes. Attachments must be available
-  to the local MCP host as a readable file path or file:// URI.
+  streamed uploads. Path-only servers receive the local path only when the MCP
+  endpoint is loopback (same filesystem); for a remote endpoint the bridge
+  refuses and reports that a streamed upload route is required. Never pass
+  Base64 or raw file bytes. Attachments must be available to the local MCP host
+  as a readable file path or file:// URI.
 - get_asset_metadata(file_id), get_asset_thumbnail(file_id), and
   download_asset(file_id, destination_path, format?): use the file_id returned by
   upload. If get_workspace lists only asset_id for a generated output, call
@@ -138,9 +140,10 @@ WORKSPACES, FILES, AND ASSETS
   calls need no workspace. Do not create a second workspace when one was supplied.
 - upload accepts a local image or mesh file path/file:// URI. The bridge streams
   the file over HTTPS when the server exposes a streamed upload route; servers
-  that only expose upload(file_path) get the local path (they must share this
-  filesystem). Backend limits are authoritative: 50 MiB for images and 200 MiB
-  for meshes. It returns distinct file_id, asset_id, and workspace_id.
+  that only expose upload(file_path) get the local path only for a loopback
+  endpoint, otherwise the bridge refuses. Backend limits are authoritative:
+  50 MiB for images and 200 MiB for meshes. It returns distinct file_id,
+  asset_id, and workspace_id.
 - Keep workspace_id, file_id, and asset_id distinct. Mesh tools consume canonical
   file_id values. generate_motion_tool's optional input_asset_id consumes an
   Asset ID, not a file_id.
@@ -274,9 +277,10 @@ _TOOL_GUIDE: dict[str, str] = {
     ),
     "upload": (
         "Uploads a local image or mesh file. The bridge streams bytes over HTTPS when the "
-        "server supports streamed uploads; path-only servers receive the local path and must "
-        "share this filesystem. Omit workspace_id to let the backend mint a new workspace, or "
-        "pass an existing workspace_id to attach the file there. Accepts filesystem paths and "
+        "server supports streamed uploads; path-only servers receive the local path only for "
+        "a loopback endpoint, otherwise the bridge refuses. Omit workspace_id to let the "
+        "backend mint a new workspace, or pass an existing workspace_id to attach the file "
+        "there. Accepts filesystem paths and "
         "file:// attachment URIs. The backend enforces 50 MiB image and 200 MiB mesh limits. "
         "Returns canonical file_id, asset_id and workspace_id."
     ),
@@ -380,7 +384,8 @@ _SCENARIOS: tuple[tuple[frozenset[str], str], ...] = (
 2. Ensure the source file is readable on the local MCP host, then call upload
    with file_path (or a file:// attachment URI) and workspace_id only when targeting
    an existing workspace. The bridge streams bytes over HTTPS when the server
-   supports streamed uploads; path-only servers receive the local path.
+   supports streamed uploads; path-only servers receive the local path only for
+   a loopback endpoint, otherwise the bridge refuses.
 3. Use the returned file_id and workspace_id exactly. Call generate_mesh_tool.
    Set retopo/texture/rig/refine only for stages the user requested; leave other
    flags false. Omit model IDs/parameters unless explicitly selected or needed.

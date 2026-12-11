@@ -21,7 +21,7 @@ from mcp.types import (
     Tool,
 )
 
-from config import BridgeConfig
+from config import BridgeConfig, is_loopback
 from errors import (
     RemoteCatalogError,
     RemoteConnectionError,
@@ -127,6 +127,7 @@ async def _upload_from_local_file(
     arguments: dict[str, Any],
     *,
     remote_path_mode: bool = False,
+    endpoint: str = "",
 ) -> CallToolResult:
     if set(arguments) - {"file_path", "workspace_id"}:
         raise ValueError("upload accepts only file_path and optional workspace_id")
@@ -155,8 +156,14 @@ async def _upload_from_local_file(
         metadata["workspace_id"] = workspace_id
 
     if remote_path_mode:
-        # Newer ForMesh3D servers read the path on the server host. Works only when
-        # the server shares this filesystem; otherwise it returns a clear File not found.
+        # Servers that read server-side paths share this filesystem only when they run
+        # on this host; never leak a local path to a remote endpoint.
+        if not is_loopback(urlsplit(endpoint).hostname or ""):
+            raise RemoteUploadError(
+                "This ForMesh3D server only accepts server-side file paths. Upload "
+                "requires a server that shares this filesystem (loopback endpoint) "
+                "or a backend with a streamed upload route."
+            )
         remote_arguments: dict[str, Any] = {"file_path": str(path)}
         if workspace_id is not None:
             remote_arguments["workspace_id"] = workspace_id
@@ -359,6 +366,7 @@ def build_proxy_server(
                         remote,
                         arguments,
                         remote_path_mode=registry.upload_requires_file_path(params.name),
+                        endpoint=config.remote_url,
                     )
             except asyncio.CancelledError:
                 raise
