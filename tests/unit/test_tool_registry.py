@@ -161,4 +161,8 @@ async def test_download_asset_schema_is_adapted_to_local_destination() -> None:
 
     assert tool is not None
     assert tool.input_schema["required"] == ["file_id", "destination_path"]
-    assert set(tool.input_schema["properties"]) == {"file_id", "destination_path"}
+    assert set(tool.input_schema["properties"]) == {
+        "file_id",
+        "destination_path",
+        "format",
+    }

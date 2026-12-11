@@ -66,11 +66,11 @@ HTTPS is required for non-loopback endpoints. Plain HTTP is accepted only for lo
 
 ## Direct file uploads
 
-The bridge accepts an absolute local path or a `file://` URI. An attachment is supported when the MCP host exposes it as a readable local file. The bridge sends only filename, file type, byte count and optional workspace ID through MCP; it streams file bytes directly over HTTPS using a short-lived, single-use backend ticket. The backend enforces 50 MiB image and 200 MiB mesh limits.
+The bridge accepts an absolute local path or a `file://` URI. An attachment is supported when the MCP host exposes it as a readable local file. When the server exposes the metadata-based upload contract, the bridge sends only filename, file type, byte count and optional workspace ID through MCP, then streams file bytes directly over HTTPS using a short-lived, single-use backend ticket. When the server only exposes `upload(file_path)`, the bridge forwards the resolved local path, which requires the MCP server to share the bridge's filesystem. The backend enforces 50 MiB image and 200 MiB mesh limits.
 
 ## Asset downloads
 
-Downloads use the existing backend route. The bridge verifies the declared byte count, Content-Length when present, and SHA-256 when returned in asset metadata. It refuses to overwrite an existing local destination and removes incomplete temporary files. The bridge enforces a 2 GiB maximum streamed download. The download endpoint itself does not require the MCP bearer token; the bridge deliberately does not forward that token to this route.
+Downloads use the existing backend route. The bridge accepts a relative route or an absolute URL from the server, keeps only the exact `/api/v1/file-upload/download/<file_id>` path, and fetches it from the configured MCP origin. It verifies the declared byte count, Content-Length when present, and SHA-256 when returned in asset metadata. It refuses to overwrite an existing local destination and removes incomplete temporary files. The bridge enforces a 2 GiB maximum streamed download. The download endpoint itself does not require the MCP bearer token; the bridge deliberately does not forward that token to this route.
 
 ## Local file permissions
 

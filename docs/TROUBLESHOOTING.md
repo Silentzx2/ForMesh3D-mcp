@@ -121,7 +121,7 @@ FORMESH_MCP_TOOL_CACHE_TTL=5 fm3d
 
 ## Asset download does not save locally
 
-Use the local `fm3d` bridge and call `download_asset` with the canonical `file_id` plus a local `destination_path` (absolute path or `file://` URI). The bridge resolves the existing relative backend route against the configured server origin and streams the file over HTTPS in 8 MiB chunks. The destination directory must already exist.
+Use the local `fm3d` bridge and call `download_asset` with the canonical `file_id` plus a local `destination_path` (absolute path or `file://` URI). The bridge accepts either the relative backend route or an absolute URL returned by the server, keeps only the validated `/api/v1/file-upload/download/<file_id>` path, and streams it from the configured MCP origin over HTTPS in 8 MiB chunks. The destination directory must already exist.
 
 If the tool returns an invalid-route or HTTPS error, verify that `/api/v1/file-upload/download/` is routed through the same trusted HTTPS reverse proxy as `/mcp`. Direct remote MCP clients receive a relative backend route and must resolve it against that same origin; it is not a signed URL and has no per-download ticket or MCP bearer check. Keep the backend behind a trusted HTTPS reverse proxy.
 

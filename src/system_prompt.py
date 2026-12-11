@@ -11,8 +11,10 @@ scheduling, workspaces, persistence, job state, and workflow state.
 
 SOURCE OF TRUTH AND TOOL SELECTION
 - Call only exact canonical names present in the live catalog below. Use the
-  current tools/list description and inputSchema for exact arguments and types. The bridge intentionally adapts remote upload
-  and download schemas to local file paths; follow the local tools/list schema for those tools and never send file bytes through MCP.
+  current tools/list description and inputSchema for exact arguments and types.
+  The bridge intentionally adapts remote upload and download schemas to local
+  file paths; follow the local tools/list schema for those tools and never send
+  file bytes through MCP.
 - The purpose map and scenarios below are selection guidance, not replacements
   for live tool descriptions or schemas. If they differ, the live catalog wins
   except for the explicit local upload/download adapters described above.
@@ -30,16 +32,27 @@ SOURCE OF TRUTH AND TOOL SELECTION
 
 FIRST-ATTEMPT ARGUMENTS (exact tool -> arguments)
 Send these exact argument names/values so the first call succeeds. The live
-inputSchema remains authoritative; confirm there if anything differs.
+inputSchema remains authoritative; confirm there if anything differs. `?`
+means optional in this summary only: if the live schema marks a field required,
+send it before calling.
 - backend_health(), list_features(), get_resource_status(), workflow_catalog():
   no arguments.
 - list_models(feature?) and get_model_parameters(model_id): discovery only.
 - create_workspace(workspace_id, name?) and get_workspace(workspace_id).
-- upload(file_path, workspace_id?): pass an absolute local filesystem path or file:// URI. The bridge streams image/mesh bytes directly over HTTPS; never pass Base64 or raw file bytes. Attachments must be available to the local MCP host as a readable file path or file:// URI.
+- upload(file_path, workspace_id?): pass an absolute local filesystem path or
+  file:// URI. The bridge streams bytes over HTTPS when the server supports
+  streamed uploads; path-only servers receive the local path and must share this
+  filesystem. Never pass Base64 or raw file bytes. Attachments must be available
+  to the local MCP host as a readable file path or file:// URI.
 - get_asset_metadata(file_id), get_asset_thumbnail(file_id), and
-  download_asset(file_id, destination_path): these take file_id, never asset_id.
-  destination_path is a local path or file:// URI.
+  download_asset(file_id, destination_path, format?): use the file_id returned by
+  upload. If get_workspace lists only asset_id for a generated output, call
+  get_asset_metadata with that exact value and use the returned file_id; never
+  invent or transform IDs. destination_path is a local path or file:// URI;
+  format only applies to mesh downloads.
 - get_job_status(job_id) and get_operation_status(operation_id).
+- delete_file(file_id): deletes an uploaded file only; generated workflow outputs
+  cannot be deleted with this tool.
 - list_workflows(workspace_id?, limit<=200), get_workflow(workflow_id),
   list_workflow_runs(workspace_id?, workflow_id?, limit<=200).
 - validate_workflow(definition, workspace_id?, runtime_inputs?,
@@ -123,7 +136,11 @@ WORKSPACES, FILES, AND ASSETS
 - Call create_workspace only when a mutation needs a workspace and none exists,
   or when the user explicitly asks for a workspace with a supplied ID. Read-only
   calls need no workspace. Do not create a second workspace when one was supplied.
-- upload accepts a local image or mesh file path/file:// URI. The bridge sends only filename, file type, byte count and optional workspace ID through MCP, then streams the file directly over HTTPS using a short-lived one-time ticket. Backend limits are authoritative: 50 MiB for images and 200 MiB for meshes. It returns distinct file_id, asset_id, and workspace_id.
+- upload accepts a local image or mesh file path/file:// URI. The bridge streams
+  the file over HTTPS when the server exposes a streamed upload route; servers
+  that only expose upload(file_path) get the local path (they must share this
+  filesystem). Backend limits are authoritative: 50 MiB for images and 200 MiB
+  for meshes. It returns distinct file_id, asset_id, and workspace_id.
 - Keep workspace_id, file_id, and asset_id distinct. Mesh tools consume canonical
   file_id values. generate_motion_tool's optional input_asset_id consumes an
   Asset ID, not a file_id.
@@ -134,6 +151,8 @@ WORKSPACES, FILES, AND ASSETS
   and saves it to disk. File bytes never pass through MCP JSON.
 - The backend may return a new workspace_id during upload. Use the exact returned
   value; never infer one from a filename, asset, or file ID.
+- delete_file removes an uploaded file and its asset record only; generated
+  workflow outputs cannot be deleted with it.
 
 QUICK TOOL ROUTING (SHORT FORM)
 - Image-to-3D: generate_mesh_tool creates the initial mesh and may include
@@ -247,17 +266,18 @@ _TOOL_GUIDE: dict[str, str] = {
     ),
     "get_workspace": (
         "Reads a workspace's state, assets, active mesh and recent operations; use to find "
-        "canonical asset_id/file_id values and inspect results."
+        "asset IDs and canonical file references and to inspect results."
     ),
     "create_workspace": (
         "Creates an idempotent workspace for a caller-supplied workspace_id; use only when a "
         "mutation needs a workspace and none exists, or the user requests a new one."
     ),
     "upload": (
-        "Uploads a local image or mesh file by streaming it directly over HTTPS; omit "
-        "workspace_id to let the backend mint a new workspace, or pass an existing "
-        "workspace_id to attach the file there. Accepts filesystem paths and file:// "
-        "attachment URIs. The backend enforces 50 MiB image and 200 MiB mesh limits. "
+        "Uploads a local image or mesh file. The bridge streams bytes over HTTPS when the "
+        "server supports streamed uploads; path-only servers receive the local path and must "
+        "share this filesystem. Omit workspace_id to let the backend mint a new workspace, or "
+        "pass an existing workspace_id to attach the file there. Accepts filesystem paths and "
+        "file:// attachment URIs. The backend enforces 50 MiB image and 200 MiB mesh limits. "
         "Returns canonical file_id, asset_id and workspace_id."
     ),
     "upload_image": (
@@ -274,7 +294,12 @@ _TOOL_GUIDE: dict[str, str] = {
     ),
     "download_asset": (
         "Streams the asset from the existing backend download route to destination_path "
-        "over HTTPS; use only when file bytes are actually needed."
+        "over HTTPS; use only when file bytes are actually needed. Optional format converts "
+        "a mesh download (glb, obj, fbx, ply, stl, gltf, usdz)."
+    ),
+    "delete_file": (
+        "Deletes an uploaded file and its asset record; only uploaded files can be deleted, "
+        "not generated workflow outputs. Use the exact uploaded file_id."
     ),
     "get_job_status": (
         "Reads a scheduler job by job_id; use for generate_motion_tool jobs, not workflow run "
@@ -354,8 +379,8 @@ _SCENARIOS: tuple[tuple[frozenset[str], str], ...] = (
    workspace and returns its canonical ID. Do not call create_workspace first.
 2. Ensure the source file is readable on the local MCP host, then call upload
    with file_path (or a file:// attachment URI) and workspace_id only when targeting
-   an existing workspace. The bridge keeps bytes out of MCP JSON and streams them
-   directly to the backend over HTTPS.
+   an existing workspace. The bridge streams bytes over HTTPS when the server
+   supports streamed uploads; path-only servers receive the local path.
 3. Use the returned file_id and workspace_id exactly. Call generate_mesh_tool.
    Set retopo/texture/rig/refine only for stages the user requested; leave other
    flags false. Omit model IDs/parameters unless explicitly selected or needed.
@@ -433,7 +458,9 @@ _SCENARIOS: tuple[tuple[frozenset[str], str], ...] = (
         frozenset({"get_workspace", "get_asset_metadata", "get_asset_thumbnail", "download_asset"}),
         """WORKSPACE / ASSET INSPECTION
 1. Call get_workspace with the exact workspace_id to list assets and operations.
-2. Use asset_id for asset identity and file_id for file operations; do not swap.
+2. Use asset_id for asset identity and file_id for file operations. For generated
+   outputs, get_workspace may list only asset_id; call get_asset_metadata with that
+   exact value and use the returned file_id instead of inventing one.
 3. Call get_asset_metadata to check file type, size and availability.
 4. Call get_asset_thumbnail only for visual inspection. Call download_asset with
    file_id and a local destination_path when actual bytes are needed; the bridge

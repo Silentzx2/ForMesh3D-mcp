@@ -107,7 +107,27 @@ def _resolve_local_download_path(value: Any) -> Path:
     return _resolve_local_file_path(value, field_name="destination_path", must_exist=False)
 
 
-async def _upload_from_local_file(remote: Any, arguments: dict[str, Any]) -> CallToolResult:
+def _upload_result(uploaded: Any) -> CallToolResult:
+    if (
+        not isinstance(uploaded, dict)
+        or not uploaded.get("file_id")
+        or not uploaded.get("asset_id")
+        or not uploaded.get("workspace_id")
+    ):
+        raise RemoteUploadError("ForMesh3D returned an incomplete upload response")
+    return CallToolResult(
+        content=[TextContent(type="text", text=json.dumps(uploaded, ensure_ascii=False))],
+        result_type="complete",
+        structured_content=uploaded,
+    )
+
+
+async def _upload_from_local_file(
+    remote: Any,
+    arguments: dict[str, Any],
+    *,
+    remote_path_mode: bool = False,
+) -> CallToolResult:
     if set(arguments) - {"file_path", "workspace_id"}:
         raise ValueError("upload accepts only file_path and optional workspace_id")
     path = _resolve_local_upload_path(arguments.get("file_path"))
@@ -133,6 +153,17 @@ async def _upload_from_local_file(remote: Any, arguments: dict[str, Any]) -> Cal
     }
     if workspace_id is not None:
         metadata["workspace_id"] = workspace_id
+
+    if remote_path_mode:
+        # Newer ForMesh3D servers read the path on the server host. Works only when
+        # the server shares this filesystem; otherwise it returns a clear File not found.
+        remote_arguments: dict[str, Any] = {"file_path": str(path)}
+        if workspace_id is not None:
+            remote_arguments["workspace_id"] = workspace_id
+        result = normalize_remote_result(await remote.call_tool("upload", remote_arguments))
+        if result.is_error:
+            return result
+        return _upload_result(result.structured_content)
 
     ticket_result = normalize_remote_result(await remote.call_tool("upload", metadata))
     if ticket_result.is_error:
@@ -161,18 +192,32 @@ async def _upload_from_local_file(remote: Any, arguments: dict[str, Any]) -> Cal
         local_path=path,
         expected_size=file_stat.st_size,
     )
-    if (
-        not isinstance(uploaded, dict)
-        or not uploaded.get("file_id")
-        or not uploaded.get("asset_id")
-        or not uploaded.get("workspace_id")
+    return _upload_result(uploaded)
+
+
+_DOWNLOAD_FORMATS = {"glb", "obj", "fbx", "ply", "stl", "gltf", "usdz"}
+
+
+def _download_route(download_url: Any, file_id: str) -> str:
+    """Validate the backend route and return a same-origin relative path.
+
+    The backend may return an absolute URL built from its internal origin; the
+    bridge always fetches it from the configured MCP origin so only the path matters.
+    """
+    expected_path = f"/api/v1/file-upload/download/{file_id}"
+    if not isinstance(download_url, str) or not download_url.strip():
+        raise RemoteDownloadError("ForMesh3D returned an invalid download route")
+    parsed = urlsplit(download_url.strip())
+    if (parsed.scheme or parsed.netloc) and (
+        parsed.scheme not in {"http", "https"}
+        or not parsed.netloc
+        or parsed.username is not None
+        or parsed.password is not None
     ):
-        raise RemoteUploadError("ForMesh3D returned an incomplete upload response")
-    return CallToolResult(
-        content=[TextContent(type="text", text=json.dumps(uploaded, ensure_ascii=False))],
-        result_type="complete",
-        structured_content=uploaded,
-    )
+        raise RemoteDownloadError("ForMesh3D returned an invalid download route")
+    if parsed.path != expected_path or parsed.query or parsed.fragment:
+        raise RemoteDownloadError("ForMesh3D returned an invalid download route")
+    return expected_path
 
 
 async def _download_to_local_file(remote: Any, arguments: dict[str, Any]) -> CallToolResult:
@@ -188,9 +233,15 @@ async def _download_to_local_file(remote: Any, arguments: dict[str, Any]) -> Cal
         raise ValueError("file_id must be a non-empty string")
     destination = _resolve_local_download_path(arguments.get("destination_path"))
 
-    format_param = arguments.get("include_format", None)
+    format_param = arguments.get("include_format")
     if format_param is None:
-        format_param = arguments.get("format", None)
+        format_param = arguments.get("format")
+    if format_param is not None:
+        if not isinstance(format_param, str) or format_param.lower() not in _DOWNLOAD_FORMATS:
+            raise ValueError(
+                "format must be one of: " + ", ".join(sorted(_DOWNLOAD_FORMATS))
+            )
+        format_param = format_param.lower()
 
     # Call backend download_asset to get metadata and download URL
     remote_result = normalize_remote_result(
@@ -212,18 +263,12 @@ async def _download_to_local_file(remote: Any, arguments: dict[str, Any]) -> Cal
         )
         filename = metadata.get("filename") if isinstance(metadata, dict) else None
         if not isinstance(filename, str) or not filename:
-            filename = Path(new_filename := destination.name).name
+            filename = Path(destination.name).name
             if "." not in filename:
                 filename = destination.name
     else:
         metadata_dict = metadata if isinstance(metadata, dict) else {}
-        expected_path = f"/api/v1/file-upload/download/{file_id}"
-        if (
-            not isinstance(metadata_dict, dict)
-            or metadata_dict.get("file_id") != file_id
-            or metadata_dict.get("download_url") != expected_path
-        ):
-            raise RemoteDownloadError("ForMesh3D returned an invalid download route")
+        expected_path = _download_route(metadata_dict.get("download_url"), file_id)
 
         expected_size = metadata_dict.get("file_size_bytes")
         if (
@@ -310,7 +355,11 @@ def build_proxy_server(
                 )
             try:
                 async with semaphore:
-                    return await _upload_from_local_file(remote, arguments)
+                    return await _upload_from_local_file(
+                        remote,
+                        arguments,
+                        remote_path_mode=registry.upload_requires_file_path(params.name),
+                    )
             except asyncio.CancelledError:
                 raise
             except (ValueError, RemoteUploadError) as exc:

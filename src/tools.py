@@ -97,7 +97,9 @@ def _normalize_tool(remote_tool: Any) -> Tool:
         tool = tool.model_copy(update={
             "description": (
                 "Upload an image or mesh from a local file path or file:// attachment URI. "
-                "The bridge streams bytes directly over HTTPS; bytes are not sent in MCP arguments."
+                "The bridge streams bytes directly over HTTPS when the server supports "
+                "streamed uploads, otherwise it forwards the local path (server must share "
+                "this filesystem). Bytes are not sent in MCP arguments."
             ),
             "input_schema": _LOCAL_UPLOAD_SCHEMA,
         })
@@ -122,6 +124,7 @@ class RemoteToolRegistry:
         self._cache_ttl = cache_ttl
         self._tools: tuple[Tool, ...] = ()
         self._by_name: dict[str, Tool] = {}
+        self._remote_required: dict[str, set[str]] = {}
         self._loaded_at = 0.0
         self._loaded = False
         self._lock = asyncio.Lock()
@@ -149,6 +152,7 @@ class RemoteToolRegistry:
                 return
             tools: list[Tool] = []
             names: set[str] = set()
+            remote_required: dict[str, set[str]] = {}
             cursor: str | None = None
             for _ in range(_MAX_REMOTE_PAGES):
                 page = await self._remote.list_tools(cursor=cursor)
@@ -160,6 +164,10 @@ class RemoteToolRegistry:
                         )
                     names.add(tool.name)
                     tools.append(tool)
+                    required = remote_tool.input_schema.get("required")
+                    remote_required[tool.name] = {
+                        str(item) for item in required or () if isinstance(item, str)
+                    }
                     if len(tools) > _MAX_REMOTE_TOOLS:
                         raise RemoteCatalogError(
                             "Remote MCP tool catalog exceeded the safety limit"
@@ -173,6 +181,7 @@ class RemoteToolRegistry:
                 )
             self._tools = tuple(tools)
             self._by_name = {tool.name: tool for tool in tools}
+            self._remote_required = remote_required
             self._loaded_at = time.monotonic()
             self._loaded = True
             logger.info("Loaded %d remote ForMesh3D tools", len(tools))
@@ -202,3 +211,7 @@ class RemoteToolRegistry:
             await self.refresh(force=True, min_loaded_at=loaded_at)
             tool = self._by_name.get(name)
         return tool
+
+    def upload_requires_file_path(self, name: str) -> bool:
+        """True when the remote server reads a server-side file_path instead of a ticket."""
+        return "file_path" in self._remote_required.get(name, set())

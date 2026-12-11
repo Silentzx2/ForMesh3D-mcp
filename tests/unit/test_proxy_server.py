@@ -9,7 +9,9 @@ from mcp import Client
 from mcp.types import CallToolResult, ListToolsResult, TextContent, Tool
 
 from config import BridgeConfig
+from errors import RemoteDownloadError
 from proxy_server import (
+    _download_route,
     _resolve_local_download_path,
     _resolve_local_upload_path,
     build_proxy_server,
@@ -169,7 +171,7 @@ def test_agent_guidance_covers_tool_selection_pipeline_and_error_contracts() -> 
     required_guidance = (
         "Call only exact canonical names",
         "FIRST-ATTEMPT ARGUMENTS",
-        "take file_id, never asset_id",
+        "get_asset_metadata with that exact value",
         "idempotency_key must be",
         "WORKFLOW GRAPH SHAPE",
         "PARALLEL AND SEQUENTIAL CALLS",
@@ -401,7 +403,9 @@ async def test_download_asset_streams_to_local_destination(tmp_path: Any) -> Non
                 structured_content={
                     "file_id": "file_123",
                     "filename": "scene.glb",
-                    "download_url": "/api/v1/file-upload/download/file_123",
+                    "download_url": (
+                        "http://127.0.0.1:7842/api/v1/file-upload/download/file_123"
+                    ),
                     "file_size_bytes": len(b"mesh-data"),
                     "sha256": __import__("hashlib").sha256(b"mesh-data").hexdigest(),
                 },
@@ -442,3 +446,81 @@ async def test_download_asset_streams_to_local_destination(tmp_path: Any) -> Non
     assert isinstance(result.structured_content, dict)
     assert result.structured_content["saved_to"] == str(destination.resolve())
     assert result.structured_content["size_bytes"] == len(b"mesh-data")
+
+
+def test_download_route_accepts_relative_and_absolute_backend_urls() -> None:
+    expected = "/api/v1/file-upload/download/file_123"
+    assert _download_route(expected, "file_123") == expected
+    assert (
+        _download_route(f"http://127.0.0.1:7842{expected}", "file_123") == expected
+    )
+    # Host is ignored on purpose: the bridge always fetches the configured MCP origin.
+    assert _download_route(f"https://evil.test{expected}", "file_123") == expected
+
+
+@pytest.mark.parametrize(
+    "download_url",
+    (
+        "http://user:pass@host/api/v1/file-upload/download/file_123",
+        "http://user:pass@host/api/v1/file-upload/download/file_123",
+        "https://host/api/v1/file-upload/download/file_123?format=glb",
+        "https://host/api/v1/file-upload/download/other",
+        "/api/v1/file-upload/download/file_123/../../other",
+        "",
+    ),
+)
+def test_download_route_rejects_unsafe_urls(download_url: str) -> None:
+    with pytest.raises(RemoteDownloadError, match="invalid download route"):
+        _download_route(download_url, "file_123")
+
+
+async def test_upload_passes_local_path_when_remote_reads_file_path(tmp_path: Any) -> None:
+    tool = Tool(
+        name="upload",
+        description="Upload a server-local file.",
+        input_schema={
+            "type": "object",
+            "properties": {
+                "file_path": {"type": "string"},
+                "workspace_id": {"type": ["string", "null"]},
+            },
+            "required": ["file_path"],
+        },
+    )
+
+    class FakeRemote:
+        def __init__(self) -> None:
+            self.calls: list[tuple[str, dict[str, Any]]] = []
+
+        async def list_tools(self, *, cursor: str | None = None) -> ListToolsResult:
+            return ListToolsResult(tools=[tool])
+
+        async def call_tool(self, name: str, arguments: dict[str, Any]) -> CallToolResult:
+            self.calls.append((name, arguments))
+            return CallToolResult(
+                content=[TextContent(type="text", text="uploaded")],
+                result_type="complete",
+                structured_content={
+                    "file_id": "file_uploaded",
+                    "asset_id": "asset_uploaded",
+                    "workspace_id": "ws_1",
+                },
+            )
+
+    source = tmp_path / "image.png"
+    source.write_bytes(b"image")
+    remote = FakeRemote()
+    config = BridgeConfig(remote_url="https://example.test/mcp", token="t" * 48)
+    registry = RemoteToolRegistry(remote, cache_ttl=30)
+    await registry.refresh()
+    server = build_proxy_server(remote, registry, config)
+
+    async with Client(server) as client:
+        result = await client.call_tool(
+            "upload", {"file_path": str(source), "workspace_id": "ws_1"}
+        )
+
+    assert result.is_error is False
+    assert remote.calls == [
+        ("upload", {"file_path": str(source.resolve()), "workspace_id": "ws_1"})
+    ]
