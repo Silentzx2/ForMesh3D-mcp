@@ -459,6 +459,8 @@ async def test_download_does_not_overwrite_existing_file(tmp_path: Any) -> None:
         await client.download_file(
             download_path="/api/v1/file-upload/download/file_123",
             local_path=destination,
+            expected_size=1,
+            expected_sha256=hashlib.sha256(b"x").hexdigest(),
         )
 
     assert destination.read_bytes() == b"keep-existing-content"
