@@ -305,10 +305,10 @@ class RemoteMCPClient:
         *,
         download_path: str,
         local_path: Any,
-        expected_size: int | None = None,
-        expected_sha256: str | None = None,
+        expected_size: int,
+        expected_sha256: str,
     ) -> tuple[int, str]:
-        """Stream a backend asset route to a local file in 8 MiB chunks.
+        """Stream an asset to disk; publish only after exact size and SHA-256 match.
 
         download_path may be a relative path (resolved against the MCP origin)
         or an absolute http/https URL (e.g. a backend download URL).
@@ -345,7 +345,7 @@ class RemoteMCPClient:
                 "Download destination already exists; choose a new path to avoid overwriting it"
             )
         max_bytes = MAX_DOWNLOAD_BYTES
-        if expected_size is not None and (
+        if (
             isinstance(expected_size, bool)
             or not isinstance(expected_size, int)
             or expected_size <= 0
@@ -354,7 +354,7 @@ class RemoteMCPClient:
             raise RemoteDownloadError(
                 "Asset size metadata is invalid or exceeds the local download limit"
             )
-        if expected_sha256 is not None and (
+        if (
             not isinstance(expected_sha256, str)
             or re.fullmatch(r"[0-9a-f]{64}", expected_sha256) is None
         ):
@@ -401,7 +401,7 @@ class RemoteMCPClient:
                             ) from exc
                         if content_length < 0 or content_length > max_bytes:
                             raise RemoteDownloadError("Asset exceeds the local download size limit")
-                        if expected_size is not None and content_length != expected_size:
+                        if content_length != expected_size:
                             raise RemoteDownloadError(
                                 "Download Content-Length does not match asset metadata"
                             )
@@ -414,7 +414,7 @@ class RemoteMCPClient:
                         total_bytes += len(chunk)
                         if total_bytes > max_bytes:
                             raise RemoteDownloadError("Asset exceeds the local download size limit")
-                        if expected_size is not None and total_bytes > expected_size:
+                        if total_bytes > expected_size:
                             raise RemoteDownloadError("Downloaded bytes exceed asset metadata size")
                         digest.update(chunk)
                         view = memoryview(chunk)
@@ -432,13 +432,11 @@ class RemoteMCPClient:
 
             if total_bytes <= 0:
                 raise RemoteDownloadError("ForMesh3D returned an empty asset")
-            if expected_size is not None and total_bytes != expected_size:
+            if total_bytes != expected_size:
                 raise RemoteDownloadError("Downloaded byte count does not match asset metadata")
             if content_length is not None and total_bytes != content_length:
                 raise RemoteDownloadError("Downloaded byte count does not match Content-Length")
-            if expected_sha256 is not None and not hmac.compare_digest(
-                digest.hexdigest(), expected_sha256
-            ):
+            if not hmac.compare_digest(digest.hexdigest(), expected_sha256):
                 raise RemoteDownloadError("Downloaded asset failed SHA-256 integrity verification")
 
             # Hard-link publication is atomic and refuses to replace an existing destination.

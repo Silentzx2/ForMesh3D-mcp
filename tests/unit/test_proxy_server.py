@@ -417,7 +417,7 @@ async def test_download_asset_streams_to_local_destination(tmp_path: Any) -> Non
             download_path: str,
             local_path: Any,
             expected_size: int,
-            expected_sha256: str | None,
+            expected_sha256: str,
         ) -> tuple[int, str]:
             from pathlib import Path
             assert download_path == "/api/v1/file-upload/download/file_123"
@@ -561,3 +561,56 @@ async def test_upload_rejects_path_mode_for_remote_endpoint(tmp_path: Any) -> No
     assert result.is_error is True
     assert "loopback endpoint" in result.content[0].text
     assert remote.calls == []
+
+
+
+@pytest.mark.asyncio
+async def test_download_rejects_missing_sha256_metadata(
+    tmp_path: Any,
+) -> None:
+    tool = Tool(
+        name="download_asset",
+        description="Download an asset by file_id.",
+        input_schema={
+            "type": "object",
+            "properties": {"file_id": {"type": "string"}},
+            "required": ["file_id"],
+        },
+    )
+
+    class FakeRemote:
+        async def list_tools(self, *, cursor: str | None = None) -> ListToolsResult:
+            return ListToolsResult(tools=[tool])
+
+        async def call_tool(self, name: str, arguments: dict[str, Any]) -> CallToolResult:
+            assert name == "download_asset"
+            return CallToolResult(
+                content=[TextContent(type="text", text="download route ready")],
+                result_type="complete",
+                structured_content={
+                    "file_id": "file_123",
+                    "filename": "scene.glb",
+                    "download_url": "/api/v1/file-upload/download/file_123",
+                    "file_size_bytes": 9,
+                },
+            )
+
+        async def download_file(self, **_kwargs: Any) -> tuple[int, str]:
+            raise AssertionError("download must not start without SHA-256 metadata")
+
+    remote = FakeRemote()
+    config = BridgeConfig(remote_url="https://example.test/mcp", token="t" * 48)
+    registry = RemoteToolRegistry(remote, cache_ttl=30)
+    await registry.refresh()
+    server = build_proxy_server(remote, registry, config)
+    destination = tmp_path / "scene.glb"
+
+    async with Client(server) as client:
+        result = await client.call_tool(
+            "download_asset",
+            {"file_id": "file_123", "destination_path": str(destination)},
+        )
+
+    assert result.is_error is True
+    assert "missing or invalid SHA-256 metadata" in result.content[0].text
+    assert not destination.exists()

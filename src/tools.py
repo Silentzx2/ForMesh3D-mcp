@@ -68,10 +68,6 @@ _LOCAL_DOWNLOAD_SCHEMA = {
             "type": "string",
             "description": "Local destination path or file:// URI; parent directory must exist.",
         },
-        "format": {
-            "type": "string",
-            "description": "Convert mesh to this format (glb, obj, fbx, ply, stl, gltf, usdz)",
-        },
     },
     "required": ["file_id", "destination_path"],
 }

@@ -425,7 +425,7 @@ class MockForMesh3DRemote:
         download_path: str,
         local_path: Any,
         expected_size: int,
-        expected_sha256: str | None,
+        expected_sha256: str,
     ) -> tuple[int, str]:
         from pathlib import Path
         assert download_path.startswith("/api/v1/file-upload/download/")
@@ -472,6 +472,7 @@ async def test_all_30_formesh3d_tools_are_discovered_and_forwarded(tmp_path: Any
         assert upload_tool.input_schema["required"] == ["file_path"]
         assert legacy_upload_tool.input_schema["required"] == ["file_path"]
         assert by_name["download_asset"].input_schema["required"] == ["file_id", "destination_path"]
+        assert "format" not in by_name["download_asset"].input_schema["properties"]
         source = tmp_path / "source.glb"
         source.write_bytes(b"glTF-mesh")
         upload_args = {"file_path": str(source), "workspace_id": "ws_alpha"}

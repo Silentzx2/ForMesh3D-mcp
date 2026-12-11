@@ -47,11 +47,10 @@ send it before calling.
   Base64 or raw file bytes. Attachments must be available to the local MCP host
   as a readable file path or file:// URI.
 - get_asset_metadata(file_id), get_asset_thumbnail(file_id), and
-  download_asset(file_id, destination_path, format?): use the file_id returned by
-  upload. If get_workspace lists only asset_id for a generated output, call
+  download_asset(file_id, destination_path): use the file_id returned by upload.
+  If get_workspace lists only asset_id for a generated output, call
   get_asset_metadata with that exact value and use the returned file_id; never
-  invent or transform IDs. destination_path is a local path or file:// URI;
-  format only applies to mesh downloads.
+  invent or transform IDs. destination_path is a local path or file:// URI.
 - get_job_status(job_id) and get_operation_status(operation_id).
 - delete_file(file_id): deletes an uploaded file only; generated workflow outputs
   cannot be deleted with this tool.
@@ -297,9 +296,8 @@ _TOOL_GUIDE: dict[str, str] = {
         "materially helps inspect it."
     ),
     "download_asset": (
-        "Streams the asset from the existing backend download route to destination_path "
-        "over HTTPS; use only when file bytes are actually needed. Optional format converts "
-        "a mesh download (glb, obj, fbx, ply, stl, gltf, usdz)."
+        "Streams the original asset from the existing backend download route to destination_path "
+        "over HTTPS; use only when file bytes are actually needed."
     ),
     "delete_file": (
         "Deletes an uploaded file and its asset record; only uploaded files can be deleted, "

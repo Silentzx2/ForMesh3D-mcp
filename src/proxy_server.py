@@ -6,6 +6,7 @@ import asyncio
 import json
 import logging
 import os
+import re
 import stat
 from pathlib import Path
 from typing import Any
@@ -202,9 +203,6 @@ async def _upload_from_local_file(
     return _upload_result(uploaded)
 
 
-_DOWNLOAD_FORMATS = {"glb", "obj", "fbx", "ply", "stl", "gltf", "usdz"}
-
-
 def _download_route(download_url: Any, file_id: str) -> str:
     """Validate the backend route and return a same-origin relative path.
 
@@ -228,74 +226,45 @@ def _download_route(download_url: Any, file_id: str) -> str:
 
 
 async def _download_to_local_file(remote: Any, arguments: dict[str, Any]) -> CallToolResult:
-    allowed = {"file_id", "destination_path"}
-    if "format" in arguments:
-        allowed.add("format")
-    if set(arguments) != allowed:
-        raise ValueError(
-            "download_asset accepts only file_id and destination_path, plus optional format"
-        )
+    if set(arguments) != {"file_id", "destination_path"}:
+        raise ValueError("download_asset accepts only file_id and destination_path")
     file_id = arguments.get("file_id")
     if not isinstance(file_id, str) or not file_id.strip():
         raise ValueError("file_id must be a non-empty string")
     destination = _resolve_local_download_path(arguments.get("destination_path"))
 
-    format_param = arguments.get("include_format")
-    if format_param is None:
-        format_param = arguments.get("format")
-    if format_param is not None:
-        if not isinstance(format_param, str) or format_param.lower() not in _DOWNLOAD_FORMATS:
-            raise ValueError(
-                "format must be one of: " + ", ".join(sorted(_DOWNLOAD_FORMATS))
-            )
-        format_param = format_param.lower()
-
-    # Call backend download_asset to get metadata and download URL
     remote_result = normalize_remote_result(
         await remote.call_tool("download_asset", {"file_id": file_id})
     )
     if remote_result.is_error:
         return remote_result
     metadata = remote_result.structured_content
+    metadata_dict = metadata if isinstance(metadata, dict) else {}
+    expected_path = _download_route(metadata_dict.get("download_url"), file_id)
 
-    # Build download URL with format conversion if requested
-    if format_param:
-        download_path = f"/api/v1/file-upload/download/{file_id}?format={format_param}"
-        # For format conversion, we don't know expected size/sha256 upfront
-        size_bytes, content_type = await remote.download_file(
-            download_path=download_path,
-            local_path=destination,
-            expected_size=None,
-            expected_sha256=None,
-        )
-        filename = metadata.get("filename") if isinstance(metadata, dict) else None
-        if not isinstance(filename, str) or not filename:
-            filename = Path(destination.name).name
-            if "." not in filename:
-                filename = destination.name
-    else:
-        metadata_dict = metadata if isinstance(metadata, dict) else {}
-        expected_path = _download_route(metadata_dict.get("download_url"), file_id)
+    expected_size = metadata_dict.get("file_size_bytes")
+    if (
+        isinstance(expected_size, bool)
+        or not isinstance(expected_size, int)
+        or expected_size <= 0
+    ):
+        raise RemoteDownloadError("ForMesh3D returned invalid exact file-size metadata")
+    expected_sha256 = metadata_dict.get("sha256")
+    if (
+        not isinstance(expected_sha256, str)
+        or re.fullmatch(r"[0-9a-f]{64}", expected_sha256) is None
+    ):
+        raise RemoteDownloadError("ForMesh3D returned missing or invalid SHA-256 metadata")
 
-        expected_size = metadata_dict.get("file_size_bytes")
-        if (
-            isinstance(expected_size, bool)
-            or not isinstance(expected_size, int)
-            or expected_size <= 0
-        ):
-            raise RemoteDownloadError("ForMesh3D returned invalid exact file-size metadata")
-        expected_sha256 = metadata_dict.get("sha256")
-        if expected_sha256 is not None and not isinstance(expected_sha256, str):
-            raise RemoteDownloadError("ForMesh3D returned invalid SHA-256 metadata")
-        size_bytes, content_type = await remote.download_file(
-            download_path=expected_path,
-            local_path=destination,
-            expected_size=expected_size,
-            expected_sha256=expected_sha256,
-        )
-        filename = metadata_dict.get("filename")
-        if not isinstance(filename, str) or not filename:
-            filename = destination.name
+    size_bytes, content_type = await remote.download_file(
+        download_path=expected_path,
+        local_path=destination,
+        expected_size=expected_size,
+        expected_sha256=expected_sha256,
+    )
+    filename = metadata_dict.get("filename")
+    if not isinstance(filename, str) or not filename:
+        filename = destination.name
 
     return CallToolResult(
         content=[
