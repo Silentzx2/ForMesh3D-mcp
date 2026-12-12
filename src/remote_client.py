@@ -379,7 +379,6 @@ class RemoteMCPClient:
                 async with self._http_client.stream(
                     "GET",
                     full_url,
-                    headers={"Authorization": ""},
                     timeout=timeout,
                 ) as response:
                     if not 200 <= response.status_code < 300:
