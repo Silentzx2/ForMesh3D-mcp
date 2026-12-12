@@ -12,6 +12,8 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urlsplit
 
+import httpx2 as httpx
+
 from mcp.server import Server, ServerRequestContext
 from mcp.types import (
     CallToolRequestParams,
@@ -129,6 +131,7 @@ async def _upload_from_local_file(
     *,
     remote_path_mode: bool = False,
     endpoint: str = "",
+    token: str = "",
 ) -> CallToolResult:
     if set(arguments) - {"file_path", "workspace_id"}:
         raise ValueError("upload accepts only file_path and optional workspace_id")
@@ -158,13 +161,28 @@ async def _upload_from_local_file(
 
     if remote_path_mode:
         # Servers that read server-side paths share this filesystem only when they run
-        # on this host; never leak a local path to a remote endpoint.
+        # on this host; for remote endpoints, stream to the MCP server's /upload route.
         if not is_loopback(urlsplit(endpoint).hostname or ""):
-            raise RemoteUploadError(
-                "This ForMesh3D server only accepts server-side file paths. Upload "
-                "requires a server that shares this filesystem (loopback endpoint) "
-                "or a backend with a streamed upload route."
-            )
+            parts = urlsplit(endpoint)
+            upload_url = f"{parts.scheme}://{parts.netloc}/upload"
+            data = {"workspace_id": workspace_id} if workspace_id is not None else {}
+            headers = {"Authorization": f"Bearer {token}"}
+            async with httpx.AsyncClient(timeout=120.0) as client:
+                with path.open("rb") as f:
+                    resp = await client.post(
+                        upload_url,
+                        headers=headers,
+                        files={"file": (path.name, f, "application/octet-stream")},
+                        data=data,
+                    )
+            if resp.status_code >= 400:
+                detail = resp.text
+                try:
+                    detail = resp.json().get("detail", detail)
+                except Exception:
+                    pass
+                raise RemoteUploadError(f"Remote upload failed ({resp.status_code}): {detail}")
+            return _upload_result(resp.json())
         remote_arguments: dict[str, Any] = {"file_path": str(path)}
         if workspace_id is not None:
             remote_arguments["workspace_id"] = workspace_id
@@ -336,6 +354,7 @@ def build_proxy_server(
                         arguments,
                         remote_path_mode=registry.upload_requires_file_path(params.name),
                         endpoint=config.remote_url,
+                        token=getattr(config, "token", "") or getattr(remote, "_token", ""),
                     )
             except asyncio.CancelledError:
                 raise
@@ -351,7 +370,7 @@ def build_proxy_server(
                     type(exc).__name__,
                 )
                 return _safe_error(
-                    "Direct upload failed or timed out; its status may be unknown. "
+                    f"Direct upload failed or timed out ({type(exc).__name__}: {exc}); its status may be unknown. "
                     "Check the workspace before retrying. The bridge does not replay uploads."
                 )
         if params.name == "download_asset":

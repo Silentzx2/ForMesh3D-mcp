@@ -450,7 +450,7 @@ _SCENARIOS: tuple[tuple[frozenset[str], str], ...] = (
         frozenset({"list_features", "list_models", "get_model_parameters"}),
         """MODEL / CAPABILITY DISCOVERY
 1. Call list_features to identify the feature name when it is not already known.
-2. Call list_models(feature=...) and inspect enabled, status, weights_available,
+2. Call list_models(feature=...) and inspect model_details[model_id] for enabled, status, weights_available,
    readiness_reason and default_for_feature.
 3. Select only an eligible model. If more than one eligible model remains and
    there is no unique default, ask the user to choose from canonical model IDs.
