@@ -1,0 +1,9 @@
+{
+  "servers": {
+    "formesh3d": {
+      "type": "stdio",
+      "command": "fm3d",
+      "args": []
+    }
+  }
+}
