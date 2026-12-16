@@ -403,8 +403,8 @@ async def test_download_streams_to_local_file_in_8mib_chunks(
             return None
 
     class FakeAsyncClient:
-        def __init__(self, **_kwargs: Any) -> None:
-            pass
+        def __init__(self, **kwargs: Any) -> None:
+            captured["client_headers"] = kwargs.get("headers")
 
         async def __aenter__(self) -> FakeAsyncClient:
             return self
@@ -441,7 +441,8 @@ async def test_download_streams_to_local_file_in_8mib_chunks(
 
     assert captured["method"] == "GET"
     assert captured["url"] == "https://studio.example/api/v1/file-upload/download/file_123"
-    assert captured["kwargs"]["headers"] == {"Authorization": ""}
+    assert captured["client_headers"] == {"Authorization": "Bearer " + "s" * 48}
+    assert "headers" not in captured["kwargs"]
     assert size_bytes == len(payload)
     assert content_type == "model/gltf-binary"
     assert destination.read_bytes() == payload

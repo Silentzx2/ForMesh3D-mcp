@@ -91,7 +91,7 @@ For the metadata-based upload contract:
 
 The upload ticket is single-use and expires after five minutes. The bridge does not automatically retry a failed or ambiguous upload.
 
-A legacy `upload(file_path)` schema is supported only when the remote service shares the local filesystem. For a remote endpoint, the bridge uses the streamed upload route and does not expose a local path to the remote host.
+A path-only `upload(file_path)` schema may receive the local path directly only when the remote service shares the local filesystem (loopback endpoint). For a remote endpoint, the bridge streams the file to the authenticated MCP `/upload` transfer route and does not expose a local path to the remote host.
 
 ## Download path
 
@@ -103,7 +103,7 @@ The local download adapter accepts a backend `file_id` and a local destination p
 4. It validates the metadata byte count, SHA-256 digest, Content-Length when present, and maximum size.
 5. It atomically publishes the completed file without overwriting an existing destination.
 
-The backend route currently has no per-download ticket or MCP bearer check. Deploy it behind a trusted HTTPS reverse proxy and treat file IDs as access-bearing references.
+The download proxy route requires the personal MCP Bearer token. The bridge sends that token when streaming from the configured MCP origin, and the remote server keeps the backend API credential server-side. Deploy the MCP endpoint behind a trusted HTTPS reverse proxy. Other remote tools are forwarded from the live catalog, including LOD, collision, texture bake, and game engine export operations; routes returned by `get_baked_map_route` or `export_engine_package` are authenticated relative paths fetched from the same origin and never carry binary content in MCP JSON.
 
 ## Credential lifecycle
 

@@ -112,13 +112,13 @@ If the issue persists, compare the installed MCP SDK compatibility range in `pyp
 
 A local path is meaningful only on the machine where the file exists. The bridge does not send a local file path to a remote backend that cannot access the same filesystem.
 
-For remote deployments, verify that the backend exposes the streamed upload route and that the reverse proxy routes:
+For remote deployments, verify that the server exposes the streamed upload route and that the reverse proxy routes:
 
 ```text
-/api/v1/file-upload/direct/
+/upload
 ```
 
-to the same backend origin as `/mcp`.
+to the MCP server origin, or `/api/v1/file-upload/direct/` to the backend when a server uses the metadata-ticket contract.
 
 Check that the proxy allows request bodies up to 200 MiB and has an adequate upload timeout. For Nginx, review `client_max_body_size` and request buffering for the upload location.
 

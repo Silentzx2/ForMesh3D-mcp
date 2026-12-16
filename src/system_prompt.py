@@ -40,12 +40,11 @@ send it before calling.
 - list_models(feature?) and get_model_parameters(model_id): discovery only.
 - create_workspace(workspace_id, name?) and get_workspace(workspace_id).
 - upload(file_path, workspace_id?): pass an absolute local filesystem path or
-  file:// URI. The bridge streams bytes over HTTPS when the server supports
-  streamed uploads. Path-only servers receive the local path only when the MCP
-  endpoint is loopback (same filesystem); for a remote endpoint the bridge
-  refuses and reports that a streamed upload route is required. Never pass
-  Base64 or raw file bytes. Attachments must be available to the local MCP host
-  as a readable file path or file:// URI.
+  file:// URI. The bridge streams bytes over HTTPS to the server's authenticated
+  transfer route for remote endpoints; path-only servers receive the local path
+  only when the MCP endpoint is loopback (same filesystem). Never pass Base64 or
+  raw file bytes. Attachments must be available to the local MCP host as a
+  readable file path or file:// URI.
 - get_asset_metadata(file_id), get_asset_thumbnail(file_id), and
   download_asset(file_id, destination_path): use the file_id returned by upload.
   If get_workspace lists only asset_id for a generated output, call
@@ -74,6 +73,29 @@ send it before calling.
   model_id?, parameters?).
 - generate_motion_tool(workspace_id, prompt, model_id?, parameters?, seed?,
   target_skeleton?, target_bones?, input_asset_id?).
+- get_lod_profiles(), check_lod_capability(workspace_id, asset_id?),
+  list_lod_operations(workspace_id, source_asset_id).
+- generate_lods(workspace_id, asset_id? or mesh_file_id?, lod_preset?,
+  lod_count?, level_ratios?, max_error?, preserve_boundary?,
+  protect_sharp_features?, preserve_uv_seams?, model_preference?,
+  model_parameters?, parent_operation_id?).
+- get_collision_profiles(), check_collision_capability(workspace_id, asset_id?),
+  list_collision_operations(workspace_id, source_asset_id).
+- generate_collision(workspace_id, asset_id? or mesh_file_id?,
+  method?, quality?, parameters?, parent_operation_id?).
+- get_bake_profiles(), list_bake_candidates(workspace_id),
+  check_bake_capability(workspace_id, low_asset_id, high_asset_id?),
+  list_bake_operations(workspace_id, low_asset_id).
+- bake_textures(workspace_id, high_asset_id, low_asset_id, quality?,
+  resolution?, normal_convention?, bit_depth_normal?, cage_extrusion?,
+  max_ray_distance?, ao_samples?, normal_samples?, ao_distance?,
+  curvature_contrast?, margin_px?, maps?, parent_operation_id?, regenerate?).
+- get_baked_map_route(workspace_id, operation_id, map_name).
+- get_engine_export_profiles(), get_engine_export_inventory(workspace_id,
+  source_asset_id), export_engine_package(workspace_id, source_asset_id,
+  engine_profile?, container_format?, include_lods?, include_collision?,
+  include_baked_maps?, pivot_mode?, target_height_m?, texture_resolution?,
+  pack_orm?, normal_convention?, asset_name?).
 
 WORKFLOW GRAPH SHAPE
 - definition = {format:"formesh3d.workflow", schema_version:1,
@@ -91,8 +113,9 @@ PARALLEL AND SEQUENTIAL CALLS
   concurrently. Batch independent discovery together instead of one-by-one.
 - Safe in parallel: backend_health, list_features, list_models,
   get_model_parameters, get_resource_status, workflow_catalog, list_workflows,
-  get_workflow, list_workflow_runs, get_workspace, and read-only status/asset
-  reads (get_workflow_run, get_job_status, get_operation_status,
+  get_workflow, list_workflow_runs, get_workspace, feature profile/capability/
+  candidate/history/export-inventory reads, and read-only status/asset reads
+  (get_workflow_run, get_job_status, get_operation_status,
   get_asset_metadata and get_asset_thumbnail) for distinct IDs. Keep downloads
   sequential unless their destination paths are different.
 - Must stay sequential because each step needs the previous result:
@@ -138,11 +161,10 @@ WORKSPACES, FILES, AND ASSETS
   or when the user explicitly asks for a workspace with a supplied ID. Read-only
   calls need no workspace. Do not create a second workspace when one was supplied.
 - upload accepts a local image or mesh file path/file:// URI. The bridge streams
-  the file over HTTPS when the server exposes a streamed upload route; servers
-  that only expose upload(file_path) get the local path only for a loopback
-  endpoint, otherwise the bridge refuses. Backend limits are authoritative:
-  50 MiB for images and 200 MiB for meshes. It returns distinct file_id,
-  asset_id, and workspace_id.
+  the file over HTTPS to the authenticated MCP transfer route for remote
+  endpoints; path-only upload(file_path) servers get the local path only for a
+  loopback endpoint. Backend limits are authoritative: 50 MiB for images and
+  200 MiB for meshes. It returns distinct file_id, asset_id, and workspace_id.
 - Keep workspace_id, file_id, and asset_id distinct. Mesh tools consume canonical
   file_id values. generate_motion_tool's optional input_asset_id consumes an
   Asset ID, not a file_id.
@@ -163,6 +185,11 @@ QUICK TOOL ROUTING (SHORT FORM)
   refine_mesh_tool, unwrap_uv_tool, and segment_mesh_tool each handle a distinct
   mesh operation.
 - Text prompt to motion: generate_motion_tool submits motion synthesis.
+- LOD, collision, and texture bake: use the feature profile/capability tools,
+  then generate_lods, generate_collision, or bake_textures; these return a
+  scheduler job_id and operation_id (not a workflow run_id).
+- Baked maps and engine packages: get_baked_map_route and export_engine_package
+  return authenticated relative streaming routes; bytes never pass through MCP JSON.
 - For custom graphs, call validate_workflow before run_workflow.
 - Composite tools return immediately after workflow submission with a canonical run_id.
 - Composite mesh calls return immediately after workflow submission with a canonical
@@ -170,8 +197,10 @@ QUICK TOOL ROUTING (SHORT FORM)
 - Resolve output_asset_id through get_workspace(workspace_id) before the next mesh operation.
 - Poll get_workflow_run(run_id), then resolve output_asset_id through
   get_workspace(workspace_id) to obtain file_id.
-- generate_motion_tool returns a scheduler job_id and optional operation_id; use
-  get_job_status(job_id) and get_operation_status(operation_id), not get_workflow_run.
+- generate_motion_tool and the direct mesh tools generate_lods,
+  generate_collision, and bake_textures return a scheduler job_id and
+  operation_id; use get_job_status(job_id) and
+  get_operation_status(operation_id), not get_workflow_run.
 - A successful transport response does not mean async work has completed.
 
 MESH, MOTION, AND ASYNC EXECUTION
@@ -192,6 +221,14 @@ MESH, MOTION, AND ASYNC EXECUTION
 - Text prompt to motion: use generate_motion_tool. It returns a scheduler job_id
   and may return operation_id. Poll get_job_status(job_id); if operation_id is
   present and operation state matters, also poll get_operation_status(operation_id).
+- LOD, collision, and texture bake: inspect feature profiles and capability/
+  candidates first, submit with generate_lods, generate_collision, or
+  bake_textures, then poll get_job_status(job_id) and
+  get_operation_status(operation_id). Read persisted history with
+  list_lod_operations, list_collision_operations, or list_bake_operations.
+  Inspect engine export inventory before export_engine_package. Fetch the
+  returned relative routes with the MCP Bearer token to stream baked PNG maps
+  or the engine-ready .zip package.
 - Never interchange Workflow Run IDs, scheduler Job IDs, Operation IDs, File IDs,
   Asset IDs, or Workspace IDs. get_workflow_run accepts run_id;
   get_job_status accepts job_id; get_operation_status accepts operation_id;
@@ -275,13 +312,12 @@ _TOOL_GUIDE: dict[str, str] = {
         "mutation needs a workspace and none exists, or the user requests a new one."
     ),
     "upload": (
-        "Uploads a local image or mesh file. The bridge streams bytes over HTTPS when the "
-        "server supports streamed uploads; path-only servers receive the local path only for "
-        "a loopback endpoint, otherwise the bridge refuses. Omit workspace_id to let the "
-        "backend mint a new workspace, or pass an existing workspace_id to attach the file "
-        "there. Accepts filesystem paths and "
-        "file:// attachment URIs. The backend enforces 50 MiB image and 200 MiB mesh limits. "
-        "Returns canonical file_id, asset_id and workspace_id."
+        "Uploads a local image or mesh file. The bridge streams bytes over HTTPS to the "
+        "authenticated MCP transfer route for remote endpoints; path-only servers receive "
+        "the local path only for a loopback endpoint. Omit workspace_id to let the backend "
+        "mint a new workspace, or pass an existing workspace_id to attach the file there. "
+        "Accepts filesystem paths and file:// attachment URIs. The backend enforces 50 MiB "
+        "image and 200 MiB mesh limits. Returns canonical file_id, asset_id and workspace_id."
     ),
     "upload_image": (
         "Deprecated compatibility alias for upload; prefer the canonical upload tool. "
@@ -364,6 +400,73 @@ _TOOL_GUIDE: dict[str, str] = {
         "asset/skeleton/bones; returns scheduler job_id and optional operation_id, not "
         "workflow run_id."
     ),
+    "get_lod_profiles": (
+        "Returns backend-owned LOD presets, parameter bounds, and supported formats; read "
+        "before choosing lod_preset, lod_count, level_ratios, or max_error."
+    ),
+    "check_lod_capability": (
+        "Checks whether a persisted workspace source mesh is eligible for static LOD "
+        "generation and reports source metrics or blocking reason."
+    ),
+    "list_lod_operations": (
+        "Lists persisted LOD operations and verified level artifacts for a workspace source "
+        "asset ID; use for history and output discovery."
+    ),
+    "generate_lods": (
+        "Queues static LOD chain generation through the scheduler and returns job_id plus "
+        "operation_id; poll get_job_status/get_operation_status, not get_workflow_run."
+    ),
+    "get_collision_profiles": (
+        "Returns collision methods, quality presets, parameter schemas, limits, and format "
+        "support; read before choosing method, quality, or parameters."
+    ),
+    "check_collision_capability": (
+        "Checks whether a persisted workspace source mesh is eligible for collision "
+        "generation and reports geometry metrics or blocking reason."
+    ),
+    "list_collision_operations": (
+        "Lists persisted collision operations, metrics, and retained GLB artifacts for a "
+        "workspace source asset ID."
+    ),
+    "generate_collision": (
+        "Queues convex decomposition, convex hull, or primitive proxy collision generation "
+        "and returns job_id plus operation_id; poll the matching status tools."
+    ),
+    "get_bake_profiles": (
+        "Returns texture bake presets, resolutions, conventions, parameter bounds, and "
+        "Blender runtime availability."
+    ),
+    "list_bake_candidates": (
+        "Lists persisted workspace meshes eligible as high-poly bake sources or low-poly "
+        "bake targets, including UV readiness metadata."
+    ),
+    "check_bake_capability": (
+        "Checks low-poly UV0 readiness and high/low spatial pairing before texture baking."
+    ),
+    "list_bake_operations": (
+        "Lists persisted bake operations, QA metrics, baked GLB artifacts, and available PNG "
+        "map URLs for a low-poly target asset ID."
+    ),
+    "bake_textures": (
+        "Queues high-to-low Cycles texture baking and ORM packing; returns job_id plus "
+        "operation_id and requires high_asset_id and low_asset_id."
+    ),
+    "get_baked_map_route": (
+        "Returns an authenticated relative streaming route for one generated baked PNG map "
+        "or thumbnail; fetch it with the MCP Bearer token, never through MCP JSON bytes."
+    ),
+    "get_engine_export_profiles": (
+        "Returns supported game engine export profiles, container formats, texture "
+        "resolutions, pivot modes, and FBX runtime availability."
+    ),
+    "get_engine_export_inventory": (
+        "Inspects persisted LOD, collision, baked GLB, and baked map availability for an "
+        "export source asset before packaging."
+    ),
+    "export_engine_package": (
+        "Returns an authenticated relative GET route that builds and streams an engine-ready "
+        ".zip package (UE5, Unity, Godot 4, or generic glTF); package bytes never enter MCP JSON."
+    ),
 }
 
 _SCENARIOS: tuple[tuple[frozenset[str], str], ...] = (
@@ -381,9 +484,9 @@ _SCENARIOS: tuple[tuple[frozenset[str], str], ...] = (
    workspace and returns its canonical ID. Do not call create_workspace first.
 2. Ensure the source file is readable on the local MCP host, then call upload
    with file_path (or a file:// attachment URI) and workspace_id only when targeting
-   an existing workspace. The bridge streams bytes over HTTPS when the server
-   supports streamed uploads; path-only servers receive the local path only for
-   a loopback endpoint, otherwise the bridge refuses.
+   an existing workspace. The bridge streams bytes over HTTPS to the authenticated
+   MCP transfer route for remote endpoints; path-only servers receive the local path
+   only for a loopback endpoint.
 3. Use the returned file_id and workspace_id exactly. Call generate_mesh_tool.
    Set retopo/texture/rig/refine only for stages the user requested; leave other
    flags false. Omit model IDs/parameters unless explicitly selected or needed.
@@ -477,6 +580,71 @@ _SCENARIOS: tuple[tuple[frozenset[str], str], ...] = (
    still active/cancellable. Call cancel_workflow_run with that same run_id.
 3. Report the backend's returned state; a cancellation request is not proof that
    already-completed work was undone.""",
+    ),
+    (
+        frozenset({
+            "get_lod_profiles",
+            "check_lod_capability",
+            "generate_lods",
+            "get_job_status",
+            "get_operation_status",
+            "list_lod_operations",
+        }),
+        """STATIC LOD CHAIN
+1. Read get_lod_profiles and check_lod_capability for the target source asset.
+2. Call generate_lods with canonical IDs and backend-supported options; it returns
+   job_id and operation_id.
+3. Poll get_job_status(job_id) and get_operation_status(operation_id), then
+   inspect list_lod_operations for verified persisted levels.""",
+    ),
+    (
+        frozenset({
+            "get_collision_profiles",
+            "check_collision_capability",
+            "generate_collision",
+            "get_job_status",
+            "get_operation_status",
+            "list_collision_operations",
+        }),
+        """STATIC COLLISION GENERATION
+1. Read get_collision_profiles and check_collision_capability for the source asset.
+2. Call generate_collision with a supported method/quality/parameters; it returns
+   job_id and operation_id.
+3. Poll get_job_status(job_id) and get_operation_status(operation_id), then
+   inspect list_collision_operations for the retained collision artifact.""",
+    ),
+    (
+        frozenset({
+            "get_bake_profiles",
+            "list_bake_candidates",
+            "check_bake_capability",
+            "bake_textures",
+            "get_job_status",
+            "get_operation_status",
+            "list_bake_operations",
+            "get_baked_map_route",
+        }),
+        """HIGH-TO-LOW TEXTURE BAKE
+1. Read get_bake_profiles and list_bake_candidates, then check_bake_capability for
+   the exact high_asset_id and low_asset_id pair.
+2. Call bake_textures with backend-supported settings; it returns job_id and
+   operation_id. Poll get_job_status and get_operation_status.
+3. Inspect list_bake_operations, then call get_baked_map_route for a map channel
+   and fetch the authenticated relative route to stream its PNG bytes.""",
+    ),
+    (
+        frozenset({
+            "get_engine_export_profiles",
+            "get_engine_export_inventory",
+            "export_engine_package",
+        }),
+        """GAME ENGINE EXPORT PACKAGE
+1. Read get_engine_export_profiles and inspect get_engine_export_inventory for the
+   canonical source asset to verify available LODs, collision, and baked maps.
+2. Call export_engine_package with the chosen profile and options. It returns an
+   authenticated relative GET route with validated query options.
+3. Fetch that relative route with the MCP Bearer token; the service streams the
+   engine-ready .zip package and never returns package bytes inside MCP JSON.""",
     ),
 )
 

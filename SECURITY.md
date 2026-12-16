@@ -49,10 +49,10 @@ ForMesh3D MCP Bridge is a local protocol client. It authenticates to a remote Fo
 ### File transfers
 
 - Uploads accept local file paths or local `file://` URIs. Remote servers must receive bytes through the supported streamed upload route; a local path is not forwarded to a remote host.
-- Streamed uploads use a short-lived, single-use upload ticket when the backend supports the metadata upload contract.
+- Streamed uploads use a short-lived, single-use upload ticket when the backend supports the metadata upload contract, or the authenticated MCP transfer route for the current `upload(file_path)` contract.
 - Downloads validate the exact backend route, file size, and SHA-256 digest before publishing the completed local file.
 - Downloads do not overwrite an existing destination.
-- The backend download route currently has no per-download ticket or MCP bearer check. Treat file IDs as access-bearing and keep the backend behind a trusted HTTPS reverse proxy.
+- The MCP download route requires the personal MCP Bearer token; the remote server keeps its backend API credential server-side. Keep the MCP endpoint behind a trusted HTTPS reverse proxy. Baked map and engine package routes returned by new remote tools use the same authenticated relative-route pattern and never carry bytes in MCP JSON.
 
 ## Threat model
 
@@ -78,7 +78,7 @@ ForMesh3D MCP Bridge is a local protocol client. It authenticates to a remote Fo
 - [ ] Keep token material out of shell history, source control, and client configuration.
 - [ ] Rotate the personal MCP token when it may have been exposed.
 - [ ] Prefer an environment-based secret manager for headless deployments.
-- [ ] Treat file IDs returned by the backend as access-bearing references.
+- [ ] Keep the MCP Bearer token private and fetch authenticated relative transfer routes only over HTTPS from the configured MCP origin.
 
 ## Disclosure process
 

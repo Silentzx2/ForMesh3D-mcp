@@ -103,10 +103,11 @@ The registration helper merges the entry into the existing client configuration,
 For remote image and mesh uploads, the HTTPS reverse proxy must:
 
 - Route `/mcp` to the ForMesh3D MCP endpoint.
-- Route `/api/v1/file-upload/direct/` to the backend FastAPI application on the same public origin.
+- Route `/upload` (the authenticated MCP transfer route) to the MCP server on the same public origin.
+- Route `/api/v1/file-upload/direct/` to the backend FastAPI application if a remote server uses the metadata-ticket upload contract.
 - Allow request bodies up to at least 200 MiB.
 - Use a timeout suitable for large file uploads.
-- Preserve the upload authorization headers required by the backend route.
+- Preserve the Authorization headers required by the route.
 
 For Nginx, a starting point for the upload location is:
 
@@ -117,13 +118,13 @@ proxy_request_buffering off;
 
 Apply these directives to the relevant API location and verify the complete proxy configuration for your deployment.
 
-The bridge's download adapter also requests the existing backend route:
+The bridge's download adapter also requests the authenticated MCP proxy route:
 
 ```text
 /api/v1/file-upload/download/<file_id>
 ```
 
-That route currently has no per-download ticket or MCP bearer check. Keep it behind the trusted HTTPS proxy and treat file IDs as access-bearing references.
+That route requires the personal MCP Bearer token and streams from the backend using the server-side backend credential. The bridge sends the personal token when streaming from the configured MCP origin. For generated baked maps and engine export packages, fetch the authenticated relative routes returned by `get_baked_map_route` and `export_engine_package` from the same MCP origin with the same Bearer token.
 
 ## File transfer limits
 

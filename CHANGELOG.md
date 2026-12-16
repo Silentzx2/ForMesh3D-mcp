@@ -4,6 +4,13 @@ All notable project changes are recorded here.
 
 This changelog follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- Agent guidance now covers LOD, collision, texture bake, and game engine export remote tools, including authenticated relative routes for baked PNG maps and `.zip` packages.
+- Documentation now matches the authenticated MCP upload/download proxy contract, including personal bearer token use and server-side backend credential isolation.
+
 ## [1.0.0] - 2026-12-10
 
 First public release of the ForMesh3D MCP Bridge.

@@ -8,6 +8,7 @@ import pytest
 from mcp import Client
 from mcp.types import CallToolResult, ListToolsResult, TextContent, Tool
 
+import proxy_server
 from config import BridgeConfig
 from errors import RemoteDownloadError
 from proxy_server import (
@@ -187,9 +188,12 @@ def test_agent_guidance_covers_tool_selection_pipeline_and_error_contracts() -> 
         "return immediately after workflow submission with a canonical run_id",
         "Poll get_workflow_run(run_id)",
         "output_asset_id through get_workspace",
-        "generate_motion_tool returns a scheduler job_id",
+        "generate_motion_tool and the direct mesh tools generate_lods",
         "get_job_status(job_id)",
         "get_operation_status(operation_id)",
+        "get_lod_profiles(), check_lod_capability(workspace_id, asset_id?)",
+        "get_baked_map_route(workspace_id, operation_id, map_name)",
+        "export_engine_package(workspace_id, source_asset_id",
     )
     for rule in required_guidance:
         assert rule in prompt, f"Missing agent guidance rule: {rule}"
@@ -525,7 +529,9 @@ async def test_upload_passes_local_path_when_remote_reads_file_path(tmp_path: An
     ]
 
 
-async def test_upload_rejects_path_mode_for_remote_endpoint(tmp_path: Any) -> None:
+async def test_upload_path_mode_streams_to_remote_mcp_route(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Any
+) -> None:
     tool = Tool(
         name="upload",
         description="Upload a server-local file.",
@@ -547,6 +553,38 @@ async def test_upload_rejects_path_mode_for_remote_endpoint(tmp_path: Any) -> No
             self.calls.append((name, arguments))
             raise AssertionError("remote endpoint must not receive a local path")
 
+    captured: dict[str, Any] = {}
+
+    class FakeResponse:
+        status_code = 200
+
+        def json(self) -> dict[str, str]:
+            return {"file_id": "f1", "asset_id": "a1", "workspace_id": "w1"}
+
+    class FakeAsyncClient:
+        def __init__(self, **kwargs: Any) -> None:
+            captured["timeout"] = kwargs.get("timeout")
+
+        async def __aenter__(self) -> FakeAsyncClient:
+            return self
+
+        async def __aexit__(self, *_args: Any) -> None:
+            return None
+
+        async def post(
+            self,
+            url: str,
+            *,
+            headers: dict[str, str],
+            files: dict[str, tuple[str, Any, str]],
+            data: dict[str, Any],
+        ) -> FakeResponse:
+            captured.update(url=url, headers=headers, data=data)
+            filename, handle, content_type = files["file"]
+            captured["file"] = (filename, handle.read(), content_type)
+            return FakeResponse()
+
+    monkeypatch.setattr(proxy_server.httpx, "AsyncClient", FakeAsyncClient)
     source = tmp_path / "image.png"
     source.write_bytes(b"image")
     remote = FakeRemote()
@@ -558,9 +596,12 @@ async def test_upload_rejects_path_mode_for_remote_endpoint(tmp_path: Any) -> No
     async with Client(server) as client:
         result = await client.call_tool("upload", {"file_path": str(source)})
 
-    assert result.is_error is True
-    assert "loopback endpoint" in result.content[0].text
+    assert result.is_error is False
     assert remote.calls == []
+    assert captured["url"] == "https://example.test/upload"
+    assert captured["headers"] == {"Authorization": "Bearer " + "t" * 48}
+    assert captured["file"] == ("image.png", b"image", "application/octet-stream")
+    assert captured["data"] == {}
 
 
 

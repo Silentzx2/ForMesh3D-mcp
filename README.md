@@ -150,9 +150,9 @@ The local `upload` tool accepts a local absolute path or a `file://` URI. The MC
 
 For servers that expose the metadata-based upload contract, the bridge requests a short-lived upload ticket and streams the file to the backend over HTTPS in 8 MiB chunks. The ticket is single-use and expires after five minutes.
 
-A server using the `upload(file_path)` contract is supported only when the MCP server shares the bridge's filesystem. For a remote endpoint, the bridge uses the streamed upload route instead of forwarding a local path that the remote host cannot access.
+For the current ForMesh3D `upload(file_path)` contract, loopback endpoints may receive the local path directly; remote endpoints receive the file through the MCP server's authenticated transfer route so a local path is never sent to another host.
 
-Current backend limits documented by this bridge are 50 MiB for images and 200 MiB for meshes. The reverse proxy must allow the corresponding request body size and route `/api/v1/file-upload/direct/` to the backend on the same public origin as `/mcp`.
+Current backend limits documented by this bridge are 50 MiB for images and 200 MiB for meshes. The reverse proxy must allow the corresponding request body size and route `/api/v1/file-upload/direct/` for metadata-ticket uploads, or the MCP transfer route `/upload` for the current streamed contract, on the same public origin as `/mcp`.
 
 Supported image formats: PNG, JPEG, WebP, BMP, TIFF, and TGA.
 
@@ -168,7 +168,7 @@ The local bridge adapts `download_asset` to accept a `file_id` and local `destin
 
 The bridge validates the backend download route and streams the response from the configured MCP origin in 8 MiB chunks. It verifies the exact byte count and SHA-256 digest returned by the backend, checks Content-Length when provided, and enforces a 2 GiB maximum. The completed file is published atomically and an existing destination is never overwritten. Incomplete temporary files are removed after failure.
 
-File contents do not pass through MCP JSON or Base64. The backend download route currently has no per-download ticket or MCP bearer check. Treat file IDs as access-bearing and keep the backend behind a trusted HTTPS reverse proxy.
+File contents do not pass through MCP JSON or Base64. The download proxy route requires the personal MCP Bearer token; the bridge sends that token when streaming from the configured MCP origin, and the remote server keeps its backend credential server-side. Keep the endpoint behind a trusted HTTPS reverse proxy. The bridge forwards the live catalog dynamically, so LOD, collision, texture bake, and game engine export tools appear automatically when advertised by the remote server; `export_engine_package` and `get_baked_map_route` return authenticated relative routes that a client can fetch with the same personal token to stream generated files without placing bytes in MCP JSON.
 
 ## Security and reliability
 
